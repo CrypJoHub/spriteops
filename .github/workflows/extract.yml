@@ -1,0 +1,43 @@
+name: Extract zip to root
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - spriteops-public.zip
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract zip
+        run: |
+          unzip -o spriteops-public.zip -d /tmp/unzipped
+          echo "--- unzipped ---"
+          find /tmp/unzipped -maxdepth 3 | sort
+          top=$(find /tmp/unzipped -mindepth 1 -maxdepth 1 | head -n 1)
+          echo "top=$top"
+          if [ -d "$top" ]; then
+            find "$top" -maxdepth 1 -not -name 'rotate_secret.py' ! -name "$(basename "$top")" -exec mv -v {} . \;
+          else
+            mv -v "$top" . || true
+          fi
+          rm -f rotate_secret.py
+          rm -f spriteops-public.zip
+          rm -rf .github/workflows/extract.yml
+          echo "--- after ---"
+          ls -la
+      - name: Commit changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "Sync zip to root, delete rotate_secret.py, remove zip and workflow"
+            git push
+          fi
