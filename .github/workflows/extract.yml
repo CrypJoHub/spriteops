@@ -16,7 +16,7 @@ jobs:
         run: |
           if [ ! -f spriteops-public.zip ]; then echo "zip not found"; exit 0; fi
           unzip -o spriteops-public.zip
-          find . -path ./.git -prune -o -type f -name rotate_secret.py -delete -print
+          find . -path ./.git -prune -o -type f -name rotate_secret.py -print -exec rm -f {} +
           rm -f spriteops-public.zip .github/workflows/extract.yml
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
