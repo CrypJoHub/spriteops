@@ -3,7 +3,7 @@ import json, mimetypes, os, secrets, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
-from . import core, flycontrol, rotate_secret, tts
+from . import core, flycontrol, tts
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 
@@ -21,15 +21,6 @@ class H(BaseHTTPRequestHandler):
         if cookie: self.send_header("Set-Cookie", cookie)
         for k, v in (headers or {}).items(): self.send_header(k, v)
         self.end_headers(); self.wfile.write(b); self.wfile.flush()
-    _ROTATE_HEADERS = {
-        "Referrer-Policy": "no-referrer",
-        "X-Content-Type-Options": "nosniff",
-        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; "
-            "script-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; "
-            "frame-ancestors 'none'"}
-    def _rotate_page(self, code, page):
-        return self._send(code, page, "text/html; charset=utf-8",
-                          headers=self._ROTATE_HEADERS)
     def _sid(self):
         for part in (self.headers.get("Cookie") or "").split(";"):
             if part.strip().startswith("spriteops_session="):
@@ -55,9 +46,6 @@ class H(BaseHTTPRequestHandler):
             self.wfile.write(audio[i:i+16384]); self.wfile.flush()
     def do_GET(self):
         path = unquote(urlparse(self.path).path)
-        if path == rotate_secret.PATH:
-            code, page = rotate_secret.handle_get()
-            return self._rotate_page(code, page)
         if path == "/api/connectors": return self._send(200, core.connectors_catalog())
         if path == "/api/hackathon":
             qs = urllib.parse.parse_qs(urlparse(self.path).query)
@@ -150,6 +138,17 @@ class H(BaseHTTPRequestHandler):
             qs = urllib.parse.parse_qs(urlparse(self.path).query)
             return self._send(200, flycontrol.overview((qs.get("period") or ["month"])[0]))
         if path == "/api/state": return self._send(200, core.state())
+        if path == "/api/activity": return self._send(200, core.activity_feed())
+        if path == "/api/brain": return self._send(200, core.brain_status())
+        if path.startswith("/builds/"):
+            rel = path[len("/builds/"):] or ""
+            if rel.endswith("/"): rel += "index.html"
+            target = (core.DATA / "builds" / rel).resolve()
+            builds_root = (core.DATA / "builds").resolve()
+            if builds_root in target.parents and target.is_file():
+                return self._send(200, target.read_bytes(),
+                                  mimetypes.guess_type(target.name)[0] or "text/html; charset=utf-8")
+            return self._send(404, {"error": "build not found"})
         if path == "/api/phase": return self._send(200, core.phase())
         if path == "/health": return self._send(200, {"ok": True, "mode": core.connector_mode(), "phase": core.phase()})
         target = (STATIC / path.lstrip("/")).resolve()
@@ -158,29 +157,6 @@ class H(BaseHTTPRequestHandler):
                               mimetypes.guess_type(target.name)[0] or "application/octet-stream")
         return self._send(404, {"error": "not found"})
     def do_POST(self):
-        if unquote(urlparse(self.path).path) == rotate_secret.PATH:
-            try:
-                length = int(self.headers.get("Content-Length", 0))
-            except ValueError:
-                length = 0
-            if length > 8192:
-                return self._rotate_page(413, rotate_secret.render(rotate_secret.GONE))
-            raw = self.rfile.read(length) if length > 0 else b""
-            if "application/json" in (self.headers.get("Content-Type") or ""):
-                try:
-                    form = {k: str(v) for k, v in json.loads(raw or b"{}").items()}
-                except Exception:
-                    form = {}
-            else:
-                form = {k: v[0] for k, v in
-                        urllib.parse.parse_qs(raw.decode("utf-8", "replace")).items()}
-            code, page, restart = rotate_secret.handle_post(form)
-            self._rotate_page(code, page)
-            if restart:
-                core.log_event("fly", "GitHub OAuth secret rotated via one-time form; "
-                                      "form disabled, http service restarting")
-                rotate_secret.restart_soon()
-            return
         try:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
             if self.path == "/api/watch":
@@ -230,6 +206,12 @@ class H(BaseHTTPRequestHandler):
                                       {"error": str(e), "action": body.get("action", "")})
                 core.log_event("fly", f"Fly action {body.get('action','')} by owner")
                 return self._send(200, {"ok": True, "action": body.get("action", ""), "result": result})
+            if self.path == "/api/build/plan":
+                u = core.session_user(self._sid())
+                return self._send(200, core.plan_build(body.get("request", ""), u))
+            if self.path == "/api/build/execute":
+                u = core.session_user(self._sid())
+                return self._send(200, core.execute_build(body.get("request", ""), body.get("files") or {}, u))
             if self.path == "/api/sleep":
                 return self._send(200, core.set_phase("sleeping", "Idle"))
             return self._send(404, {"error": "not found"})

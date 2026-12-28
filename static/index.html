@@ -1823,8 +1823,10 @@ function consolidate(name){
    (DATA.runs||[]).slice(0,3-rows.length).forEach(r=>{
     const bad=/FAILED|exit [^0]/.test(r.summary||'');
     rows.push(`<div class="${bad?'bad':'ok'}"><i></i><b>${esc(r.summary)}</b><small>${bad?'failed':'live'}, ${ago(r.ts)} · ${esc(fmtTs(r.ts))}</small></div>`)});
+   (DATA.activity||[]).slice(0,2).forEach(a=>{
+    rows.push(`<div class="${a.status==='error'?'bad':'ok'}"><i></i><b>${esc(a.kind)}${a.detail?' · '+esc(a.detail):''}</b><small>agent activity, ${ago(a.ts)} · ${esc(fmtTs(a.ts))}</small></div>`)});
    if(!rows.length)rows.push('<div class="run"><i></i><b>No runs yet</b><small>Manual Wake runs a real watch</small></div>');
-   const tl=el('div','timeline',`<div class="mono">Latest runs</div><div class="tl">${rows.join('')}</div>`);
+   const tl=el('div','timeline',`<div class="mono">Latest runs · agent activity</div><div class="tl">${rows.join('')}</div>`);
    const h=auto.querySelector(':scope>h3');h?h.after(tl):auto.prepend(tl);
   }
   left=tabCard([{label:'Activity',node:auto},{label:'Logs',node:logsC}]);
@@ -1854,6 +1856,15 @@ function consolidate(name){
   right=detailCard('Account',[byTitle('your github'),expander('Connector policy',byTitle('connector policy')),expander('All connectors',byTitle('connector catalog'))]);
  }else if(name==='settings'){
   const hack=byTitle('hackathon follow-up');
+  const guard=byTitle('guardrails');
+  if(guard&&!guard.querySelector('.brain-status')){
+   const bs=el('div','brain-status','<div class="kv"><span>Brain</span><b>checking…</b></div>');
+   guard.appendChild(bs);
+   fetch('/api/brain').then(r=>r.json()).then(b=>{
+    const p=(b.providers||[])[0];
+    bs.innerHTML=`<div class="kv"><span>Brain</span><b>${b.configured&&p?esc(p.provider)+' · '+esc(p.model)+' · '+esc(p.via):'not connected'}</b></div><div class="kv"><span>LLM spend cap</span><b>$${esc(b.spend_cap_usd)}${b.free_only?' · free models only':''}</b></div>`;
+   }).catch(()=>{bs.innerHTML='<div class="kv"><span>Brain</span><b>status unavailable</b></div>'});
+  }
   left=detailCard('Agent',[byTitle('guardrails'),expander('Hackathon follow-up',hack),expander('Session & privacy',byTitle('session'))]);
   right=flyCard();
  }

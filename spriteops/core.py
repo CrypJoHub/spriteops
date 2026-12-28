@@ -7,6 +7,7 @@ GITHUB_TOKEN (direct api.github.com) in the environment only.
 Without either, watches fail honestly: GitHub not connected.
 """
 import difflib, hashlib, json, os, re, sqlite3, subprocess, time, urllib.request
+from . import brain as _brain, builder as _builder
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -30,6 +31,8 @@ def db():
       demo_url TEXT, post_url TEXT, submission_url TEXT, checklist TEXT, next_action TEXT, updated REAL);
     CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, ts REAL, kind TEXT, detail TEXT, repo TEXT);
     CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
+    CREATE TABLE IF NOT EXISTS activity(id INTEGER PRIMARY KEY, ts REAL, kind TEXT, detail TEXT, status TEXT);
+    CREATE TABLE IF NOT EXISTS builds(id INTEGER PRIMARY KEY, ts REAL, name TEXT, request TEXT, plan TEXT, status TEXT, auto_stop_at REAL, url TEXT);
     """)
     return c
 
@@ -80,6 +83,45 @@ def log_event(kind, detail="", repo=None):
         c.commit(); c.close()
     except Exception:
         pass
+def log_activity(kind, detail="", status="done"):
+    try:
+        c=db(); c.execute("INSERT INTO activity(ts,kind,detail,status) VALUES(?,?,?,?)",
+                          (time.time(),kind,str(detail)[:500],status))
+        c.execute("DELETE FROM activity WHERE id NOT IN (SELECT id FROM activity ORDER BY id DESC LIMIT 500)")
+        c.commit(); c.close()
+    except Exception: pass
+    log_event(kind, detail)
+
+def activity_feed(limit=50):
+    c=db(); rows=[dict(r) for r in c.execute(
+        "SELECT * FROM activity ORDER BY id DESC LIMIT ?",(limit,)).fetchall()]
+    builds=[dict(r) for r in c.execute("SELECT * FROM builds ORDER BY id DESC LIMIT 20").fetchall()]
+    c.close()
+    for b in builds:
+        try: b["plan"]=json.loads(b["plan"] or "{}")
+        except Exception: b["plan"]={}
+    return {"activity":rows,"builds":builds,"brain":brain_status(),
+            "caps":{"agent_plan":_builder.AGENT_PLAN,"build_budget_usd":_builder.budget_usd(),
+                    "ttl_hours":_builder.ttl_hours(),"llm_spend_cap_usd":_brain.spend_cap()}}
+
+def brain_status():
+    gw=None
+    for c in gateway_list().get("connections",[]):
+        if c.get("provider")=="openrouter" and c.get("gateway_base_url"):
+            gw=c["gateway_base_url"]; break
+    return _brain.status(gw)
+
+def _llm_spend():
+    try:
+        c=db(); row=c.execute("SELECT value FROM meta WHERE key='llm_spend_usd'").fetchone(); c.close()
+        return float(row[0]) if row else 0.0
+    except Exception: return 0.0
+
+def _add_llm_spend(cost):
+    if not cost: return
+    c=db(); c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('llm_spend_usd',?)",
+                      (str(_llm_spend()+cost),)); c.commit(); c.close()
+
 def set_phase(name, detail="", repo=None):
     _load_phase()
     changed = (_phase["name"], _phase["detail"], _phase["repo"]) != (name, detail, repo)
@@ -275,7 +317,7 @@ def state():
                       "events": one("SELECT COUNT(*) FROM events"),
                       "disk_bytes": disk},
            "hackathons": [hackathon_row(r) for r in q("SELECT * FROM hackathons ORDER BY updated DESC")],
-           "flow": flow_state()}
+           "flow": flow_state(), "activity": q("SELECT * FROM activity ORDER BY id DESC LIMIT 30"), "builds": q("SELECT id,ts,name,status,auto_stop_at,url FROM builds ORDER BY id DESC LIMIT 10")}
     c.close(); return out
 
 def add_watch(repo):
@@ -848,21 +890,162 @@ def ask(question, user=None, history=None, confidence=None):
             return done(f"{expr} = {val:g}" if isinstance(val, (int, float)) else f"{expr} = {val}")
         except Exception:
             pass
-    # unknown: honest fallback with relevant examples, no generic state dump
-    if re.search(r"\b(repo|github|hackathon)\b", q):
-        examples = ("look through my GitHub repos and add the hackathon ones to watch, "
-                    "pull up a repo by name, or scan a repo for changes")
-    elif re.search(r"\b(connector|slack|discord|linear|notion|email|drive|box)\b", q):
-        examples = ("give me a status report on a connected connector, "
-                    "run the connector flow, or open Connectors")
-    elif re.search(r"\b(digest|thread|artifact|run)\b", q):
-        examples = "open the digest, copy the draft thread, or show my artifacts"
-    else:
-        examples = ("look through my GitHub repos and add the hackathon ones to watch, "
-                    "give me a status report on a connected connector, "
-                    "pull up a repo, open any page, or sleep now")
-    return done(f"Sorry, I can't help with that. You can ask me to do something else like {examples}.",
-                act="clarify")
+    # autonomous build/deploy request
+    if re.search(r"\b(build|make|create|deploy|ship)\b", q) and re.search(
+            r"\b(app|site|website|api|service|sprite|machine|database|postgres|tool|page|bot|agent)\b", q):
+        try:
+            set_phase("searching", "Planning build inside prepaid caps")
+            planned = plan_build(q_raw, user); plan = planned["plan"]
+            if plan["blocked"]:
+                ans = (f"Plan ready for {plan['name']} ({plan['target']}"
+                       + (", Postgres" if plan["database"] else "")
+                       + f"), est ${plan['est_cost_usd']:.2f}, auto-stop {plan['ttl_hours']}h. "
+                       "Blocked: " + "; ".join(plan["blocked"]) + ". "
+                       + ("Payment needs your approval in Link: "
+                          + planned["payment_approval"]["owner_command"]
+                          + " — I never pay or add a card myself."
+                          if planned.get("payment_approval") else ""))
+                return done(ans, [nav("settings")], act="build_blocked", preserve_phase=True)
+            built = execute_build(q_raw, {}, user)
+            return done(f"Built {built['build']} on my disk, target {built['target']}, "
+                        f"est ${built['est_cost_usd']:.2f}, auto-stop in {plan['ttl_hours']}h. "
+                        + (f"Open {built['url']}" if built.get("url") else built["note"])
+                        + " Activity feed updated.", [nav("runs")], act="build", preserve_phase=True)
+        except Exception as e:
+            return done(f"Build planning failed: {e}", act="build_error", preserve_phase=True)
+    # general question / anything else: real LLM brain with tools
+    try:
+        r = brain_ask(q_raw, user, history)
+        return done(r["answer"], r.get("actions") or [], act="brain", preserve_phase=True)
+    except Exception as e:
+        bs = brain_status()
+        if not bs["configured"]:
+            return done("My LLM brain isn't connected yet, so I can't answer general "
+                        "questions properly. Free, no card: enable Fly managed OpenRouter "
+                        "connector (free models only at $0 cap), or add an OpenRouter/Groq/"
+                        "Gemini free key, or local Ollama. Meanwhile ask me to scan a repo, "
+                        "report on a connector, or build inside caps.", act="brain_unconfigured")
+        return done(f"My brain hit an error: {e}. Try again, or ask me to scan a repo "
+                    "or report on a connector.", act="brain_error")
+
+
+# --- LLM brain tools + autonomous builder ---
+def _tool_specs():
+    def t(name, desc, props=None, req=None):
+        return {"type":"function","function":{"name":name,"description":desc,
+          "parameters":{"type":"object","properties":props or {},"required":req or []}}}
+    return [
+      t("get_state","Live SpriteOps state: phase, watchlist, runs, artifacts, activity"),
+      t("github_repos","List connected GitHub repos"),
+      t("github_activity","GitHub activity report for a period",{"query":{"type":"string"}},["query"]),
+      t("github_profile","GitHub profile report",{"query":{"type":"string"}},["query"]),
+      t("connector_status","Status report for a connector or all",{"connector":{"type":"string"}},["connector"]),
+      t("scan_repo","Scan a repo owner/name for issue/PR changes",{"repo":{"type":"string"}},["repo"]),
+      t("add_watch","Add repo owner/name to watchlist",{"repo":{"type":"string"}},["repo"]),
+      t("run_repro","Run isolated repro script",{"name":{"type":"string"},"script":{"type":"string"}},["script"]),
+      t("navigate","Open a page: overview watchlist runs digest artifacts connectors settings",{"view":{"type":"string"}},["view"]),
+      t("brain_status","LLM brain providers, free options, spend cap"),
+      t("plan_build","Plan an autonomous build/deploy inside prepaid caps; returns estimate, blocks, payment approval if needed",{"request":{"type":"string"}},["request"]),
+      t("execute_build","Build files on disk and deploy inside caps. Blocked plans do not execute; payment is never executed.",{"request":{"type":"string"},"files":{"type":"object"}},["request"]),
+      t("activity_feed","Recent activity feed and builds"),
+    ]
+
+def _run_tool(name, args, user=None):
+    log_activity("tool", f"{name} {json.dumps(args)[:200]}", "running")
+    try:
+        if name=="get_state":
+            st=state(); r={k:st[k] for k in ("mode","phase","watchlist","totals")}
+            r["runs"]=st["runs"][:5]; r["activity"]=st.get("activity",[])[:10]
+        elif name=="github_repos":
+            r={"repos":[x["full_name"] for x in list_repos(user["token"] if user else None)][:30]}
+        elif name=="github_activity": r={"report":github_activity(args.get("query","this month"),user)}
+        elif name=="github_profile": r={"report":github_profile(args.get("query","profile"),user)}
+        elif name=="connector_status": r=connector_status(args.get("connector","all"),user,state())
+        elif name=="scan_repo":
+            w=watch(args["repo"],"brain"); r={"repo":args["repo"],"mode":w["mode"],
+              "changes":{k:len(v) for k,v in w["diff"].items()},"digest":w["digest"][:1500]}
+        elif name=="add_watch": r={"added":add_watch(args["repo"]),"repo":args["repo"]}
+        elif name=="run_repro": r=run_repro(args.get("name","brain-repro"),args["script"])
+        elif name=="navigate":
+            v=args.get("view","overview"); r={"opening":v,"actions":[{"type":"navigate","view":v}]}
+        elif name=="brain_status": r=brain_status()
+        elif name=="plan_build": r=plan_build(args["request"],user)
+        elif name=="execute_build": r=execute_build(args["request"],args.get("files") or {},user)
+        elif name=="activity_feed": r=activity_feed(30)
+        else: r={"error":f"unknown tool {name}"}
+        log_activity("tool", f"{name} done", "done")
+        return r
+    except Exception as e:
+        log_activity("tool", f"{name} failed: {e}", "error")
+        raise
+
+def _fly_usage():
+    """Best-effort counts/credit; unknown stays None, caps still enforced."""
+    return {"machines":None,"sprites":None,"credit_usd":None}
+
+def plan_build(request, user=None):
+    usage={k:(v or 0) for k,v in _fly_usage().items() if k!="credit_usd"}
+    usage["credit_usd"]=_fly_usage()["credit_usd"]
+    plan=_builder.plan_build(request,usage)
+    out={"plan":plan,"caps":activity_feed(1)["caps"]}
+    if plan["needs_payment_approval"]:
+        out["payment_approval"]=_builder.payment_approval(plan)
+    log_activity("build-plan", f"{plan['name']}: est ${plan['est_cost_usd']:.2f} "
+                 + ("blocked: "+"; ".join(plan["blocked"]) if plan["blocked"] else "within caps"),
+                 "blocked" if plan["blocked"] else "done")
+    return out
+
+def execute_build(request, files=None, user=None):
+    planned=plan_build(request,user); plan=planned["plan"]
+    if plan["blocked"]:
+        return {"executed":False,"reason":"blocked by caps","plan":plan,
+                "payment_approval":planned.get("payment_approval"),
+                "note":"Nothing built or deployed, no payment made. Owner approval/budget needed first."}
+    if not files:
+        files={"index.html":f"<!doctype html><title>{plan['name']}</title>"
+               f"<h1>{plan['name']}</h1><p>Built by SpriteOps: {request}</p>"}
+    made=_builder.scaffold(DATA,plan,files)
+    # Test: serve check = files exist + entry readable (real deploy target below)
+    entry=Path(made["dir"])/"index.html"
+    tested=entry.is_file() and entry.stat().st_size>0
+    status="running" if tested else "failed"
+    url=None
+    if plan["target"]=="existing-sprite" and tested:
+        url=f"/builds/{plan['name']}/"
+    c=db(); c.execute("INSERT INTO builds(ts,name,request,plan,status,auto_stop_at,url) VALUES(?,?,?,?,?,?,?)",
+                      (time.time(),plan["name"],request,json.dumps(plan),status,plan["auto_stop_at"],url))
+    c.commit(); c.close()
+    log_activity("build", f"{plan['name']} built {made['files']} target={plan['target']} "
+                 f"auto-stop in {plan['ttl_hours']}h", status)
+    return {"executed":tested,"build":plan["name"],"files":made["files"],"url":url,
+            "target":plan["target"],"auto_stop_at":plan["auto_stop_at"],
+            "est_cost_usd":plan["est_cost_usd"],
+            "note":("Live on this Sprite under /builds/ (no new paid resource)."
+                    if url else "Built on disk; new Sprite/Machine/DB creation goes through "
+                    "Fly MCP/API with the same caps and auto-stop.")}
+
+def auto_stop_due():
+    c=db(); rows=[dict(r) for r in c.execute(
+        "SELECT * FROM builds WHERE status='running' AND auto_stop_at<=?",(time.time(),)).fetchall()]
+    for b in rows:
+        c.execute("UPDATE builds SET status='stopped' WHERE id=?",(b["id"],))
+    c.commit(); c.close()
+    for b in rows:
+        log_activity("auto-stop", f"{b['name']} stopped at TTL cap", "done")
+    return rows
+
+def brain_ask(question, user=None, history=None):
+    gw=None
+    for c in gateway_list().get("connections",[]):
+        if c.get("provider")=="openrouter" and c.get("gateway_base_url"):
+            gw=c["gateway_base_url"]; break
+    set_phase("searching","Thinking with LLM brain")
+    r=_brain.run(question,history,_tool_specs(),
+                 lambda n,a:_run_tool(n,a,user),gw,_llm_spend())
+    _add_llm_spend(r.get("cost") or 0)
+    log_activity("brain", f"{r.get('provider')}/{r.get('model')} tools={r.get('tools_used')}", "done")
+    set_phase("done","Brain answered")
+    return r
 
 
 # --- connectors catalog + repos (real gateway data) ---

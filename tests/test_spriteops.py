@@ -1,6 +1,7 @@
 import json, os, sys, tempfile, unittest
 from pathlib import Path
 os.environ["SPRITEOPS_DATA"] = tempfile.mkdtemp()
+os.environ["SPRITEOPS_KEYLESS_BRAIN"] = "0"  # tests never call live LLM endpoints
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from spriteops import core
 
@@ -47,7 +48,7 @@ class T(unittest.TestCase):
         r=core.ask("turn sweater on")
         self.assertEqual(r["actions"],[{"type":"sweater","on":True}])
         r=core.ask("what is the capital of France")
-        self.assertEqual(r["action"],"clarify"); self.assertNotIn("run(s)",r["answer"])
+        self.assertIn(r["action"],("brain","brain_unconfigured")); self.assertNotIn("run(s)",r["answer"])
         r=core.ask("mumble",confidence=0.2); self.assertEqual(r["action"],"clarify")
     def test_ask_explain_how_it_works(self):
         for q in ("explain how it works", "explain how you work",
@@ -160,8 +161,7 @@ class T(unittest.TestCase):
             r = core.ask("status report on notion")
             self.assertIn("not connected yet", r["answer"])
             r = core.ask("what is the capital of France")
-            self.assertTrue(r["answer"].startswith(
-                "Sorry, I can't help with that. You can ask me to do something else like"), r["answer"])
+            self.assertNotIn("Sorry, I can't help with that", r["answer"])
             self.assertNotIn("watching CrypJoHub", r["answer"])
             r = core.ask("open the digest then turn sweater on")
             self.assertEqual(r["action"], "multi_step"); self.assertEqual(len(r["steps"]), 2)
@@ -202,54 +202,7 @@ class FlyControlTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             fc.action("sprite_delete", {"sprite": fc.SPRITE, "confirm": fc.SPRITE})
 
-class RotateSecretTests(unittest.TestCase):
-    def setUp(self):
-        import hashlib, tempfile, time
-        from pathlib import Path
-        from spriteops import rotate_secret as rs
-        self.rs = rs
-        self.tmp = tempfile.TemporaryDirectory()
-        self.orig_state = rs.STATE_FILE
-        rs.STATE_FILE = Path(self.tmp.name) / "rotate.json"
-        self.token = "test-one-time-token"
-        rs.STATE_FILE.write_text(json.dumps({
-            "token_hash": hashlib.sha256(self.token.encode()).hexdigest(),
-            "expires_at": time.time() + 600}))
-
-    def tearDown(self):
-        self.rs.STATE_FILE = self.orig_state
-        self.tmp.cleanup()
-
-    def test_token_gate_and_self_disable(self):
-        rs = self.rs
-        code, _ = rs.handle_get()
-        self.assertEqual(code, 200)
-        code, _, restart = rs.handle_post({"token": "wrong", "secret": "x" * 40})
-        self.assertEqual((code, restart), (403, False))
-        self.assertTrue(rs.active())  # failed token does not consume it
-        orig = rs.flycontrol.rotate_github_oauth_secret
-        seen = {}
-        rs.flycontrol.rotate_github_oauth_secret = lambda s: seen.update(secret=s)
-        try:
-            code, page, restart = rs.handle_post(
-                {"token": self.token, "secret": "n" * 40})
-        finally:
-            rs.flycontrol.rotate_github_oauth_secret = orig
-        self.assertEqual((code, restart), (200, True))
-        self.assertEqual(seen["secret"], "n" * 40)
-        self.assertNotIn("n" * 40, page)  # secret never echoed
-        self.assertFalse(rs.active())  # self-disabled
-        code, _, restart = rs.handle_post(
-            {"token": self.token, "secret": "n" * 40})
-        self.assertEqual((code, restart), (410, False))  # one-time only
-
-    def test_expired_is_gone(self):
-        import hashlib, time
-        self.rs.STATE_FILE.write_text(json.dumps({
-            "token_hash": hashlib.sha256(self.token.encode()).hexdigest(),
-            "expires_at": time.time() - 1}))
-        self.assertEqual(self.rs.handle_get()[0], 410)
-
+class FlyServiceShapeTests(unittest.TestCase):
     def test_env_preserved_exactly(self):
         from spriteops import flycontrol as fc
         svc = {"name": "http", "cmd": "python3", "args": ["-m", "spriteops.server"],

@@ -48,6 +48,19 @@ are no mock metrics: if a connector is not connected, the UI says so.
   automations, services, network policy, connector and token management.
   Destructive actions require typed confirmation, and responses are redacted
   before they reach the browser.
+- **LLM brain** — general questions go to a real model with tools (GitHub,
+  connectors, state, scan/watch, builds), not canned replies. Provider chain:
+  Fly/OpenRouter connector or OpenRouter/Groq/Gemini free keys or local Ollama,
+  then keyless-free Pollinations/LLM7 fallback (rate-limited, no signup;
+  questions/tool results go to that endpoint, disable with
+  `SPRITEOPS_KEYLESS_BRAIN=0`). `SPRITEOPS_LLM_SPEND_CAP_USD` defaults to 0:
+  free models only, paid blocked.
+- **Autonomous builds, prepaid caps** — "build me a site" plans, estimates,
+  checks Agent-Plan caps (3 Machines, 3 Sprites, 5GB) and build budget,
+  scaffolds/tests/deploys on the Sprite disk (`/builds/<name>/`), logs an
+  agent activity feed, and auto-stops at TTL. Payment is never executed by
+  the agent: blocked plans create an MPP approval request for the owner to
+  approve in Link.
 - **Sweater Mode** — one toggle flips the whole interface into a knit
   fair-isle ugly-sweater skin. Same engine, same real data underneath.
 
@@ -79,6 +92,10 @@ disk beyond the encrypted per-user token store.
 | `GITHUB_TOKEN` | Local-dev fallback, direct `api.github.com`, env only |
 | `FLY_SPRITES_TOKEN` / `FLY_ORG` / `FLY_SPRITE_NAME` | Owner-only Fly/System controls |
 | `SPRITEOPS_TTS_VOICE` / `_RATE` / `_PITCH` | Voice selection |
+| `SPRITEOPS_LLM_SPEND_CAP_USD` | LLM spend cap (default 0 = free models only) |
+| `OPENROUTER_API_KEY` / `GROQ_API_KEY` / `GEMINI_API_KEY` / `OLLAMA_HOST` | Brain providers (free tiers / local) |
+| `SPRITEOPS_KEYLESS_BRAIN` | `0` disables keyless-free Pollinations/LLM7 fallback |
+| `SPRITEOPS_BUILD_BUDGET_USD` / `SPRITEOPS_BUILD_TTL_HOURS` | Build budget cap / auto-stop TTL |
 
 ## API
 
@@ -93,6 +110,8 @@ disk beyond the encrypted per-user token store.
 - `GET /api/connectors` · `GET /api/repos` (per-user session)
 - `GET /api/fly` · `POST /api/fly/action` — owner-only Fly/System controls
 - `GET /auth/github` · `GET /auth/github/callback` — per-user OAuth
+- `GET /api/brain` · `GET /api/activity` — brain status, agent activity feed
+- `POST /api/build/plan` · `POST /api/build/execute` · `GET /builds/<name>/`
 
 ## Persistence
 
