@@ -1,0 +1,45 @@
+name: Verify sync
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - rotate_secret.py
+      - spriteops-public.zip
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check files
+        run: |
+          echo "--- root ls ---"
+          ls -la
+          echo "--- find rotate_secret.py ---"
+          find . -name 'rotate_secret.py' -print
+          echo "--- find zip ---"
+          find . -name 'spriteops-public.zip' -print
+          if find . -name 'rotate_secret.py' | grep -q .; then
+            echo "rotate_secret.py still present"
+            exit 1
+          fi
+          if find . -name 'spriteops-public.zip' | grep -q .; then
+            echo "spriteops-public.zip still present"
+            exit 1
+          fi
+          echo "VERIFY OK: rotate_secret.py and zip absent"
+      - name: Remove verify workflow
+        run: |
+          rm -rf .github/workflows/verify.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "Remove verify workflow"
+            git push
+          fi
