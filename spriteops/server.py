@@ -30,9 +30,9 @@ class H(BaseHTTPRequestHandler):
         self.send_response(302); self.send_header("Location", url)
         if cookie: self.send_header("Set-Cookie", cookie)
         self.end_headers()
-    def _tts(self, text):
+    def _tts(self, text, voice=None):
         try:
-            audio, hit = tts.synthesize(text)
+            audio, hit = tts.synthesize(text, voice)
         except Exception as e:
             return self._send(503, {"error": f"server TTS unavailable: {e}"})
         self.send_response(200)
@@ -129,7 +129,7 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, (STATIC / "index.html").read_bytes(), "text/html; charset=utf-8")
         if path == "/api/tts":
             qs = urllib.parse.parse_qs(urlparse(self.path).query)
-            return self._tts((qs.get("text") or [""])[0])
+            return self._tts((qs.get("text") or [""])[0], (qs.get("voice") or [None])[0])
         if path == "/api/fly":
             u = core.session_user(self._sid())
             if not flycontrol.is_owner(u):
@@ -194,7 +194,7 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, core.decide_dispatch(
                     int(body.get("id", 0)), bool(body.get("approve"))))
             if self.path == "/api/tts":
-                return self._tts(body.get("text", ""))
+                return self._tts(body.get("text", ""), body.get("voice"))
             if self.path == "/api/fly/action":
                 u = core.session_user(self._sid())
                 if not flycontrol.is_owner(u):

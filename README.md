@@ -43,6 +43,8 @@ are no mock metrics: if a connector is not connected, the UI says so.
   what she is actually doing: sleeping, waking, listening, working, done.
   A maximized chat view keeps the conversation thread with live agent logs
   beside it on large displays.
+  Her speaking voice is Jenny (younger, soft) by default, with a
+  preview-and-pick voice list in Settings.
 - **Fly/System controls** — owner-only Settings panel for the Sprite itself:
   power and keep-awake, usage, Fly logs, checkpoints/restore/fork, scheduled
   automations, services, network policy, connector and token management.
