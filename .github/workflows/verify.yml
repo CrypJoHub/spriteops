@@ -18,7 +18,7 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Smoke rotate_secret
         run: |
-          python -c "from spriteops import rotate_secret as r; s,_,_=r.handle_get(); assert s==410, s; print('rotate_secret disabled-by-default OK')"
+          python -c "from spriteops import rotate_secret as r; s,_=r.handle_get(); assert s==410, s; print('rotate_secret disabled-by-default OK')"
   cleanup:
     needs: test
     runs-on: ubuntu-latest
