@@ -1,0 +1,20 @@
+# SpriteOps demo script (60–90s, real waits, no cuts)
+
+1. **Cold Sprite (0:00)** — open the Sprite URL. "It's been asleep. Idle cost zero."
+2. **Wake & watch (0:10)** — repo prefilled, click *Wake & watch*. Digest appears:
+   new/changed/closed issues & PRs, source pill shows connector mode.
+3. **Persist (0:30)** — scroll run history + artifacts. "Snapshot, digest and
+   draft thread are on the persistent disk. Wake it again —" click again,
+   "no changes since last wake. It diffs, it doesn't spam."
+4. **Repro sandbox (0:50)** — run the failing repro. Exit code + output saved
+   as artifact. "Scrubbed env. No secrets in the VM — connector keys live
+   with Fly, injected by the gateway."
+5. **Sweater toggle (1:05)** — click 🧦 Sweater Mode. Marquee, chime, receipt.
+   "Same engine, same state. The sweater is a skin." Toggle back to Executive.
+6. **Sleep (1:20)** — close tab. "Back to sleep until the next webhook."
+
+Submission: code link + this demo + one sentence — "SpriteOps is a persistent
+repo watcher that wakes on a Sprite, diffs your issues/PRs via a connector,
+reproduces failures in a sandbox, and drafts your build-in-public digest —
+then sleeps for free."
+Post tagging @flydotio with fresh screenshots (Executive + Sweater).

@@ -1,0 +1,1872 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SpriteOps</title><link rel="icon" href="assets/state-sleeping-black.jpg">
+<style>
+@font-face{font-family:Inter;src:url(inter-latin-400-normal.woff2);font-weight:400}@font-face{font-family:Inter;src:url(inter-latin-500-normal.woff2);font-weight:500}@font-face{font-family:Inter;src:url(inter-latin-600-normal.woff2);font-weight:600}
+*{box-sizing:border-box;margin:0}:root{--bg:#fcfcfc;--panel:#fcfcfc;--ink:#15181d;--mut:#5c6572;--faint:#8b95a3;--orange:#ff6a2b;--green:#12a978;--cyan:#0aa7c2;--violet:#7c6cf0;--amber:#e0a33e;--red:#d9534f;
+--raised:10px 10px 24px #d4d4d4,-10px -10px 24px #ffffff;--raised-sm:6px 6px 14px #d8d8d8,-6px -6px 14px #ffffff;
+--inset:inset 6px 6px 14px #d6d6d6,inset -6px -6px 14px #ffffff;--inset-sm:inset 4px 4px 9px #d9d9d9,inset -4px -4px 9px #ffffff}
+body{font-family:Inter,system-ui,sans-serif;color:var(--ink);background:var(--bg);-webkit-font-smoothing:antialiased;min-height:100vh}
+.wrap{max-width:1320px;margin:auto;padding:22px 34px 40px}
+/* top bar — recessed reference */
+.topbar{display:flex;align-items:center;gap:18px;background:var(--panel);border-radius:999px;box-shadow:var(--raised);padding:10px 14px}
+.dots{display:flex;gap:2px;background:var(--panel);border-radius:999px;box-shadow:var(--inset-sm);padding:4px}
+.dots a{width:34px;height:30px;display:grid;place-items:center;border-radius:999px;font-size:13px;font-weight:500;color:var(--mut);text-decoration:none}
+.dots a.on{background:var(--panel);box-shadow:var(--raised-sm);color:var(--orange);font-weight:600}
+.crumb{font-size:13.5px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.crumb b{color:var(--ink);font-weight:600}
+.seg{margin-left:auto;display:flex;background:var(--panel);border-radius:999px;box-shadow:var(--inset-sm);padding:4px;flex:none}
+.seg button{border:0;background:transparent;padding:7px 18px;border-radius:999px;font:500 13px Inter;color:var(--mut);cursor:pointer}
+.seg button.on{background:var(--panel);box-shadow:var(--raised-sm);color:var(--ink);font-weight:600}
+.chip{display:flex;align-items:center;gap:8px;background:var(--panel);border-radius:999px;box-shadow:var(--raised-sm);padding:9px 16px;font-size:12.5px;font-weight:500;white-space:nowrap;flex:none}
+.chip .dot{width:7px;height:7px;border-radius:50%;background:#9aa5b3;transition:.4s}
+body[data-state=waking] .dot,body[data-state=searching] .dot{background:var(--cyan);box-shadow:0 0 0 4px #0aa7c226;animation:pulse 1.2s infinite}
+body[data-state=repro] .dot{background:var(--violet);box-shadow:0 0 0 4px #7c6cf026;animation:pulse 1.2s infinite}
+body[data-state=writing] .dot{background:var(--amber);box-shadow:0 0 0 4px #e0a33e26;animation:pulse 1.2s infinite}
+body[data-state=done] .dot{background:var(--green);box-shadow:0 0 0 4px #12a97826}
+body[data-state=error] .dot{background:var(--red);box-shadow:0 0 0 4px #d9534f26}
+@keyframes pulse{50%{box-shadow:0 0 0 7px transparent}}
+/* header — first reference layout */
+.head{display:flex;align-items:center;gap:22px;padding:34px 8px 24px}
+.mascot{position:relative;width:92px;height:92px;border-radius:28px;overflow:hidden;flex:none;box-shadow:var(--raised)}
+.mascot video,.mascot img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 22%}
+.mascot img{opacity:0;transition:opacity .7s}
+body[data-state=sleeping] .mascot img.s-sleep{opacity:1;animation:breathe 4.5s ease-in-out infinite}
+body[data-state=done] .mascot img.s-done{opacity:1}
+body[data-state=error] .mascot img.s-error{opacity:1;filter:saturate(.55) hue-rotate(-38deg)}
+body[data-state=searching] .mascot img.s-run,body[data-state=repro] .mascot img.s-run,body[data-state=writing] .mascot img.s-run{opacity:.3}
+@keyframes breathe{50%{transform:scale(1.05)}}
+.head h1{font-size:clamp(24px,3vw,34px);letter-spacing:-.03em;font-weight:600;line-height:1.12}
+.head p{margin-top:7px;color:var(--mut);font-size:15px}
+.head p b{color:var(--orange);font-weight:600}
+/* status strip */
+.strip{display:flex;align-items:center;gap:26px;background:var(--panel);border-radius:26px;box-shadow:var(--raised);padding:16px 22px;flex-wrap:wrap}
+.ident{display:flex;align-items:center;gap:13px}
+.ident img{width:44px;height:44px;border-radius:50%;object-fit:cover;object-position:center 28%;box-shadow:var(--raised-sm)}
+.ident b{display:block;font-size:15px}
+.ident span{font-size:12.5px;color:var(--green);font-weight:500}
+.strip .cell small{display:block;font-size:11px;color:var(--faint);margin-bottom:3px}
+.strip .cell b{font-size:13.5px;font-weight:600}
+.strip .spacer{flex:1}
+.sweater-lab{font-size:13px;color:var(--mut);font-weight:500}
+.switch{position:relative;width:52px;height:30px;border-radius:999px;background:var(--panel);box-shadow:var(--inset-sm);border:0;cursor:pointer;flex:none;transition:.25s}
+.switch:after{content:"";position:absolute;top:4px;left:4px;width:22px;height:22px;border-radius:50%;background:var(--panel);box-shadow:var(--raised-sm);transition:.25s}
+.switch.on:after{left:26px;background:var(--orange)}
+.btn{border:0;background:var(--panel);box-shadow:var(--raised-sm);border-radius:999px;padding:11px 22px;font:600 13.5px Inter;color:var(--ink);cursor:pointer;transition:.2s;white-space:nowrap}
+.btn:hover{color:var(--orange)}.btn:active{box-shadow:var(--inset-sm)}
+.btn.primary{color:var(--orange)}
+/* 3-column grid — first reference */
+.grid{display:grid;grid-template-columns:1fr 1.15fr 1fr;gap:26px;margin-top:26px;align-items:start}
+.col{display:grid;gap:26px}
+.card{background:var(--panel);border-radius:30px;box-shadow:var(--raised);padding:24px}
+.card h3{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--faint);font-weight:600;margin-bottom:16px;display:flex;justify-content:space-between;align-items:center}
+.kv{display:flex;justify-content:space-between;gap:16px;padding:9px 0;font-size:13.5px}
+.kv span{color:var(--mut)}.kv b{font-weight:600;text-align:right;font-variant-numeric:tabular-nums}
+.well{background:var(--panel);border-radius:20px;box-shadow:var(--inset);padding:18px;font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1.75;color:#39434f;overflow-x:auto;white-space:pre-wrap;word-break:break-word}
+.well .t{color:var(--faint)}.well .o{color:var(--orange);font-weight:600}.well .g{color:var(--green)}
+.item{background:var(--panel);border-radius:20px;box-shadow:var(--inset-sm);padding:16px 18px;margin-bottom:14px}
+.item:last-child{margin-bottom:0}
+.item b{display:block;font-size:14px;margin-bottom:4px}
+.item p{font-size:12.5px;color:var(--mut);line-height:1.55}
+.item .meta{display:flex;justify-content:space-between;margin-top:10px;font-size:11.5px;color:var(--faint)}
+.item .meta i{font-style:normal;color:var(--green);font-weight:600;letter-spacing:.06em;text-transform:uppercase}
+.bar{height:8px;border-radius:999px;background:var(--panel);box-shadow:var(--inset-sm);margin-top:12px;overflow:hidden}
+.bar i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,var(--orange),#ffb03a)}
+.conn{display:flex;align-items:center;gap:13px;background:var(--panel);border-radius:18px;box-shadow:var(--inset-sm);padding:13px 16px;margin-bottom:12px}
+.conn .ic{width:36px;height:36px;border-radius:12px;background:var(--panel);box-shadow:var(--raised-sm);display:grid;place-items:center;flex:none}
+.conn b{display:block;font-size:13.5px}.conn span{font-size:12px;color:var(--green);font-weight:500}
+.conn .dot{margin-left:auto;width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 0 4px #12a97822}
+.search{display:flex;align-items:center;gap:10px;background:var(--panel);border-radius:999px;box-shadow:var(--inset);padding:13px 20px;font-size:14px;color:var(--mut);margin-bottom:16px}
+.search b{color:var(--ink);font-weight:500}.search .cur{width:2px;height:17px;background:var(--orange);animation:blink 1s infinite}
+@keyframes blink{50%{opacity:0}}
+.big{font-size:64px;font-weight:600;letter-spacing:-.04em;line-height:1;font-variant-numeric:tabular-nums}
+.big small{font-size:20px;color:var(--orange)}
+.slider{margin:14px 0}
+.slider .lab{display:flex;justify-content:space-between;font-size:13px;color:var(--mut);margin-bottom:9px}
+.track{position:relative;height:10px;border-radius:999px;background:var(--panel);box-shadow:var(--inset-sm)}
+.track i{position:absolute;inset:0 auto 0 0;border-radius:999px;background:linear-gradient(90deg,var(--orange),#ffb03a)}
+.track em{position:absolute;top:50%;width:24px;height:24px;border-radius:50%;background:var(--panel);box-shadow:var(--raised-sm);transform:translate(-50%,-50%)}
+.togglerow{display:flex;justify-content:space-between;align-items:center;padding:10px 0;font-size:14px}
+.toast{display:flex;gap:14px;align-items:center;background:var(--panel);border-radius:22px;box-shadow:var(--raised);padding:16px 18px}
+.toast .ic{width:40px;height:40px;border-radius:14px;background:var(--panel);box-shadow:var(--inset-sm);display:grid;place-items:center;color:var(--orange);font-weight:600;flex:none}
+.toast b{display:block;font-size:13.5px}.toast span{font-size:12.5px;color:var(--mut)}
+.hack{display:flex;gap:13px;align-items:center;background:var(--panel);border-radius:20px;box-shadow:var(--inset-sm);padding:15px 17px}
+.hack img{width:42px;height:42px;border-radius:50%;object-fit:cover;object-position:center 28%}
+.hack b{display:block;font-size:13.5px}.hack span{font-size:12px;color:var(--mut)}
+.actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:16px}
+footer{display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:28px 8px 0;font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--faint)}
+.view{display:none}.view.on{display:block;animation:rise .6s cubic-bezier(.22,1,.36,1) both}
+@keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+/* ===== SWEATER MODE v10 — peak ugly, still recessed ===== */
+.marquee{display:none}
+body.sweater-on{background:#f3e9d2;background-image:repeating-linear-gradient(45deg,#00000010 0 2px,transparent 2px 6px),repeating-linear-gradient(-45deg,#00000010 0 2px,transparent 2px 6px),repeating-linear-gradient(0deg,#9b2226 0 54px,#14532d 54px 108px,#f6ead2 108px 118px)}
+body.sweater-on .wrap{background:#fdf6e3f5;background-image:repeating-linear-gradient(45deg,#00000010 0 2px,transparent 2px 6px),repeating-linear-gradient(-45deg,#00000010 0 2px,transparent 2px 6px);border-left:5px dashed #9b2226;border-right:5px dashed #14532d;box-shadow:0 0 0 2px #f6ead2}
+body.sweater-on h1{font-family:"Comic Sans MS","Chalkboard SE",cursive;letter-spacing:0;color:#7a1f24;text-shadow:2px 2px 0 #f6ead2}
+body.sweater-on .head p{color:#14532d;font-weight:500}
+body.sweater-on .topbar,body.sweater-on .strip{background:#f8efdb;background-image:repeating-linear-gradient(45deg,#00000010 0 2px,transparent 2px 6px),repeating-linear-gradient(-45deg,#00000010 0 2px,transparent 2px 6px);outline:2px dashed #9b222655;outline-offset:-7px}
+body.sweater-on .card{background:#fbf3df;background-image:repeating-linear-gradient(45deg,#00000010 0 2px,transparent 2px 6px),repeating-linear-gradient(-45deg,#00000010 0 2px,transparent 2px 6px);outline:2px dashed #14532d44;outline-offset:-8px;position:relative;overflow:hidden;padding-top:44px}
+body.sweater-on .card::before{content:"";position:absolute;top:0;left:0;right:0;height:26px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='72' height='26' viewBox='0 0 72 26'%3E%3Crect width='72' height='26' fill='%239b2226'/%3E%3Cg stroke='%23f6ead2' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='M12 5v16M5 9l14 8M19 9L5 17'/%3E%3Cpath d='M36 4l6 9h-4l5 7H29l5-7h-4z' fill='%2314532d' stroke='none'/%3E%3Cg fill='%23f6ead2'%3E%3Cellipse cx='59' cy='15' rx='6' ry='3.4'/%3E%3Ccircle cx='65' cy='10' r='2.6'/%3E%3Cpath d='M54 18v5M63 18v5' stroke='%23f6ead2' stroke-width='1.6'/%3E%3Cpath d='M65 8l-2-4M65 8l3-3M63 5l-3-1' stroke='%23f6ead2' stroke-width='1.3' fill='none'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E") repeat-x left center/72px 26px;border-bottom:3px dashed #f6ead2}
+body.sweater-on .card h3{color:#9b2226}
+body.sweater-on .item,body.sweater-on .conn,body.sweater-on .hack,body.sweater-on .search{background:#f6ead2;background-image:repeating-linear-gradient(45deg,#00000010 0 2px,transparent 2px 6px),repeating-linear-gradient(-45deg,#00000010 0 2px,transparent 2px 6px)}
+body.sweater-on .btn{background:#14532d;color:#f6ead2;box-shadow:5px 5px 12px #b9a888,-5px -5px 12px #fffdf4}
+body.sweater-on .btn.primary{background:#9b2226;color:#fff}
+body.sweater-on .btn:hover{color:#ffd166}
+body.sweater-on .switch.on{background:#14532d}
+body.sweater-on .switch.on:after{background:#d62828;left:26px}
+body.sweater-on .dots a.on{color:#9b2226}
+body.sweater-on .seg button.on{background:#9b2226;color:#f6ead2}
+body.sweater-on .bar i,body.sweater-on .track i{background:repeating-linear-gradient(45deg,#d62828 0 8px,#f6ead2 8px 12px,#14532d 12px 20px)}
+body.sweater-on .conn .dot{background:#d62828;box-shadow:0 0 0 4px #d6282833}
+body.sweater-on .toast{background:#14532d;color:#f6ead2}
+body.sweater-on .toast span{color:#e8dcc0}
+body.sweater-on .topbar{position:relative}
+body.sweater-on .topbar::after{content:"";position:absolute;left:26px;right:26px;bottom:-9px;height:12px;background:radial-gradient(circle at 6px 6px,#d62828 4px,transparent 5px),radial-gradient(circle at 30px 6px,#ffd166 4px,transparent 5px),radial-gradient(circle at 54px 6px,#2a9d8f 4px,transparent 5px);background-size:72px 12px;background-repeat:repeat-x;filter:drop-shadow(0 0 5px #ffd16688)}
+/* receipt logs */
+body.sweater-on .well{background:#fffef8;color:#33302a;border-radius:4px;box-shadow:inset 0 0 0 1px #e5dcc4,5px 5px 12px #cbbfa3;font-family:"Courier New",monospace;position:relative;padding:20px 18px 24px;clip-path:polygon(0 0,100% 0,100% calc(100% - 8px),97% 100%,94% calc(100% - 8px),91% 100%,88% calc(100% - 8px),85% 100%,82% calc(100% - 8px),79% 100%,76% calc(100% - 8px),73% 100%,70% calc(100% - 8px),67% 100%,64% calc(100% - 8px),61% 100%,58% calc(100% - 8px),55% 100%,52% calc(100% - 8px),49% 100%,46% calc(100% - 8px),43% 100%,40% calc(100% - 8px),37% 100%,34% calc(100% - 8px),31% 100%,28% calc(100% - 8px),25% 100%,22% calc(100% - 8px),19% 100%,16% calc(100% - 8px),13% 100%,10% calc(100% - 8px),7% 100%,4% calc(100% - 8px),1% 100%,0 calc(100% - 8px))}
+body.sweater-on .well::before{content:"*** SPRITEOPS RECEIPT ***";display:block;text-align:center;font-weight:700;letter-spacing:.14em;color:#9b2226;margin-bottom:8px}
+body.sweater-on .well .o{color:#9b2226}body.sweater-on .well .g{color:#14532d}
+/* marquee */
+body.sweater-on .marquee{display:block;overflow:hidden;margin-top:16px;background:#14532d;color:#f6ead2;border-radius:999px;box-shadow:var(--inset-sm);padding:9px 0;font-family:"Comic Sans MS",cursive;font-weight:700;font-size:13.5px;letter-spacing:.08em;white-space:nowrap}
+body.sweater-on .marquee span{display:inline-block;width:max-content;animation:scroll 22s linear infinite}
+@keyframes scroll{to{transform:translateX(-50%)}}
+/* mascot wearing the sweater */
+body.sweater-on .mascot{outline:3px dashed #9b2226;outline-offset:3px}
+body.sweater-on .mascot img,body.sweater-on .mascot video{object-position:center 55%}
+body.sweater-on .avatar img{object-position:center 40%}
+body.sweater-on .mascot::after{content:"";position:absolute;left:0;right:0;bottom:0;height:36%;z-index:3;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='72' height='26' viewBox='0 0 72 26'%3E%3Crect width='72' height='26' fill='%239b2226'/%3E%3Cg stroke='%23f6ead2' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='M12 5v16M5 9l14 8M19 9L5 17'/%3E%3Cpath d='M36 4l6 9h-4l5 7H29l5-7h-4z' fill='%2314532d' stroke='none'/%3E%3Cg fill='%23f6ead2'%3E%3Cellipse cx='59' cy='15' rx='6' ry='3.4'/%3E%3Ccircle cx='65' cy='10' r='2.6'/%3E%3Cpath d='M54 18v5M63 18v5' stroke='%23f6ead2' stroke-width='1.6'/%3E%3Cpath d='M65 8l-2-4M65 8l3-3M63 5l-3-1' stroke='%23f6ead2' stroke-width='1.3' fill='none'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E") repeat-x left top/54px 20px,#9b2226;background-blend-mode:normal;border-top:5px solid #f6ead2;box-shadow:inset 0 6px 0 #14532d}
+body.sweater-on .ident .avatar,body.sweater-on .hack .avatar{outline:3px dashed #9b2226;outline-offset:2px}
+
+.avatar{position:relative;border-radius:50%;overflow:hidden;flex:none;display:block}
+.ident .avatar{width:44px;height:44px;box-shadow:var(--raised-sm)}
+.hack .avatar{width:42px;height:42px}
+.avatar img{width:100%!important;height:100%!important;display:block}
+body.sweater-on footer{color:#9b2226;font-family:"Comic Sans MS",cursive}
+@media(prefers-reduced-motion:reduce){body.sweater-on .marquee span{animation:none;padding-left:16px}}
+
+body.sweater-on .voice{background:#fbf3df;outline:2px dashed #14532d44;outline-offset:-8px}
+body.sweater-on .voice input,body.sweater-on #voiceAnswer{background:#f6ead2}
+@media(max-width:1080px){.grid{grid-template-columns:1fr 1fr}.crumb{display:none}}
+@media(max-width:720px){.wrap{padding:16px 16px 34px}.grid{grid-template-columns:1fr}.topbar{flex-wrap:wrap;border-radius:30px}.seg{margin-left:0}.chip{display:none}
+.head{gap:16px;padding:26px 4px 20px}.mascot{width:72px;height:72px;border-radius:22px}.strip{gap:16px}.strip .spacer{display:none}}
+.voice{margin:26px 0 8px;background:#fcfcfc;border-radius:28px;padding:22px;box-shadow:12px 12px 28px #d4d4d4,-12px -12px 28px #fff}
+.voice h3{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--faint);margin-bottom:14px}
+.voice .row2{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.voice input{flex:1;min-width:220px;border:0;border-radius:999px;padding:15px 20px;background:#fcfcfc;box-shadow:inset 5px 5px 12px #d6d6d6,inset -5px -5px 12px #fff;font:500 14.5px Inter;color:var(--ink);outline:none}
+.voice input:focus{box-shadow:inset 5px 5px 12px #d6d6d6,inset -5px -5px 12px #fff,0 0 0 2px #ff6a2b55}
+#voiceAnswer{margin-top:16px;background:#fcfcfc;border-radius:20px;padding:18px;box-shadow:inset 6px 6px 14px #d6d6d6,inset -6px -6px 14px #fff;color:#39434f;line-height:1.65;display:none}
+#heardStatus{display:none;margin-top:14px;padding:10px 16px;border-radius:999px;background:#fcfcfc;box-shadow:inset 4px 4px 10px #d6d6d6,inset -4px -4px 10px #fff;color:var(--mut);font-size:13px;line-height:1.45;overflow-wrap:anywhere}
+#heardStatus b{color:var(--orange);font-weight:700;margin-right:7px}
+body[data-state=listening] .dot{background:#ff6a2b;animation:pulse 1s infinite}
+body[data-state=speaking] .dot{background:#12a978;animation:pulse .7s infinite}
+
+/* natural mascot motion: multi-direction drift, gaze, tilt, breathing per state */
+.mascot video,.mascot img,.avatar img{transition:opacity .8s ease,transform 1.1s cubic-bezier(.22,1,.36,1);will-change:transform;transform-origin:50% 38%}
+body[data-state=sleeping] .mascot img.s-sleep{animation:sleepBreathe 5.2s ease-in-out infinite}
+@keyframes sleepBreathe{0%,100%{transform:translate(0,1px) rotate(-.6deg) scale(1.04)}38%{transform:translate(-1.5px,-1px) rotate(.5deg) scale(1.075)}72%{transform:translate(1.5px,0) rotate(-.2deg) scale(1.055)}}
+body[data-state=waking] .mascot video{animation:wakeTurn 2.8s cubic-bezier(.22,1,.36,1) both}
+@keyframes wakeTurn{0%{transform:translateY(3px) rotate(-2deg) scale(1.06)}45%{transform:translate(-2px,-1px) rotate(1.2deg) scale(1.09)}100%{transform:translate(var(--gx,0),var(--gy,0)) rotate(var(--gr,0deg)) scale(1.07)}}
+body[data-state=searching] .mascot video{animation:gazeSweep 4.6s ease-in-out infinite}
+@keyframes gazeSweep{0%,100%{transform:translate(-3px,0) rotate(-1.4deg) scale(1.09)}28%{transform:translate(3px,-1.5px) rotate(1.1deg) scale(1.1)}55%{transform:translate(1px,2px) rotate(.4deg) scale(1.08)}78%{transform:translate(-2px,1px) rotate(-.8deg) scale(1.095)}}
+body[data-state=repro] .mascot video{animation:workBob 2.9s ease-in-out infinite}
+@keyframes workBob{0%,100%{transform:translate(0,1px) rotate(-.8deg) scale(1.09)}30%{transform:translate(2px,-2px) rotate(1deg) scale(1.11)}62%{transform:translate(-2px,0) rotate(-1.2deg) scale(1.085)}}
+body[data-state=writing] .mascot video{animation:writeNod 3.8s ease-in-out infinite}
+@keyframes writeNod{0%,100%{transform:translate(1px,2px) rotate(.8deg) scale(1.08)}35%{transform:translate(-1px,-1px) rotate(-.6deg) scale(1.095)}70%{transform:translate(2px,1px) rotate(1.1deg) scale(1.085)}}
+body[data-state=listening] .mascot video{animation:listenLean 3.4s ease-in-out infinite}
+@keyframes listenLean{0%,100%{transform:translate(var(--gx,0),0) rotate(-1deg) scale(1.08)}50%{transform:translate(calc(var(--gx,0px) + 1.5px),-1.5px) rotate(1.3deg) scale(1.1)}}
+body[data-state=speaking] .mascot video{animation:speakSway 2.6s ease-in-out infinite}
+@keyframes speakSway{0%,100%{transform:translate(-1px,0) rotate(-.9deg) scale(1.085)}33%{transform:translate(1.5px,-1.5px) rotate(.9deg) scale(1.1)}66%{transform:translate(0,1px) rotate(-.3deg) scale(1.09)}}
+body[data-state=awake] .mascot img.s-done,body[data-state=done] .mascot img.s-done{opacity:1;animation:idleDrift 6.5s ease-in-out infinite}
+@keyframes idleDrift{0%,100%{transform:translate(var(--gx,0),var(--gy,0)) rotate(var(--gr,0deg)) scale(1.07)}40%{transform:translate(calc(var(--gx,0px) - 1.5px),-1px) rotate(-.7deg) scale(1.085)}75%{transform:translate(calc(var(--gx,0px) + 1.5px),.5px) rotate(.8deg) scale(1.075)}}
+body[data-state=error] .mascot img.s-error{animation:errShake .55s ease-in-out 1}
+@keyframes errShake{25%{transform:translate(-2px,0) rotate(-1deg) scale(1.07)}55%{transform:translate(2px,0) rotate(1deg) scale(1.07)}80%{transform:translate(-1px,0) scale(1.07)}}
+.avatar img{animation:avatarDrift 6.5s ease-in-out infinite}
+@keyframes avatarDrift{0%,100%{transform:translate(0,0) scale(1.06)}50%{transform:translate(-1px,-1px) rotate(.8deg) scale(1.09)}}
+@media(prefers-reduced-motion:reduce){.mascot video,.mascot img,.avatar img{animation:none!important}}
+*{-webkit-tap-highlight-color:transparent!important}
+button,a,input,select,[data-act]{-webkit-tap-highlight-color:transparent;outline:none}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--orange);outline-offset:2px}
+/* mascot background: plain black in every placement, skin/features untouched */
+.mascot,.avatar{background:#000}
+.mascot video,.mascot img,.avatar img{filter:none}
+.avatar img{object-fit:cover;object-position:center 22%}
+body.sweater-on .mascot,body.sweater-on .avatar{background:#000}
+
+/* responsive optimization: phone/tablet/desktop/large, nothing hidden */
+.grid>.col{min-width:0}.card{min-width:0}.kv b{overflow-wrap:anywhere}.conn>div{min-width:0}
+.conn b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.conn .btn{flex:none;padding:9px 16px}
+.search input{min-height:24px;min-width:0;flex:1}
+@media(min-width:1600px){.wrap{max-width:1460px}}
+@media(max-width:1080px) and (min-width:721px){
+ .grid{grid-template-columns:1fr 1fr}.grid>.col:last-child{grid-column:1/-1}
+ .topbar{gap:12px}.crumb{display:none}}
+@media(max-width:720px){
+ .wrap{padding:14px 14px 34px}
+ .topbar{display:grid;grid-template-columns:auto 1fr auto auto;align-items:center;gap:10px;border-radius:28px;padding:12px}
+ .dots{grid-column:1/-1;justify-content:space-between;min-width:0}
+ .dots a{flex:1 1 0;width:auto;min-width:0;height:40px;font-size:14px}
+ .crumb{display:none}
+ .sweater-lab{grid-column:1;font-size:13px}
+ #sweaterSwitch{grid-column:2;justify-self:start}
+ .chip{display:flex;padding:8px 12px;font-size:12px}
+ .chip .dot{flex:none}
+ #clock{grid-column:4}
+ .head{gap:14px;padding:22px 2px 18px}.mascot{width:64px;height:64px;border-radius:20px}
+ .head h1{font-size:23px}.head p{font-size:13.5px}
+ .strip{display:grid;grid-template-columns:1fr 1fr;gap:14px 18px;padding:16px 18px}
+ .strip .ident{grid-column:1/-1}.strip .spacer{display:none}
+ .grid{gap:20px;margin-top:20px}.col{gap:20px}.card{padding:20px 18px;border-radius:26px}
+ .btn{min-height:44px;padding:11px 18px}
+ .actions .btn{flex:1 1 auto}
+ .switch{width:54px;height:34px}.switch:after{width:26px;height:26px}.switch.on:after{left:24px}
+ .search{padding:10px 16px}.search input{min-height:28px;font-size:16px}
+ select,input{font-size:16px!important;min-height:44px}
+ .voice{padding:18px}.voice input{flex:1 1 100%;min-width:0;min-height:48px}
+ .voice .btn{flex:1 1 40%}
+ .conn{padding:12px 14px;gap:10px}.conn .btn{padding:9px 13px}
+ .kv{gap:12px}.big{font-size:52px}
+ footer{font-size:10px}}
+@media(max-width:480px){#clock{display:none}.topbar{grid-template-columns:auto 1fr auto}}
+@media(max-width:380px){
+ .dots a{height:38px}
+ .chip{padding:7px 10px}.sweater-lab{font-size:12px}
+ .head h1{font-size:21px}.mascot{width:56px;height:56px}}
+
+/* speaking mascot: no added mouth; natural face only */
+/* fluid multi-direction head motion: header + strip avatar + hack avatar */
+.mascot,.avatar{overflow:hidden}
+body[data-state=speaking] .mascot video,body[data-state=speaking] .mascot img.s-done{animation:speakHead 3.6s ease-in-out infinite}
+body[data-state=speaking] .avatar img{animation:speakHeadSm 3.6s ease-in-out infinite}
+body[data-state=listening] .avatar img{animation:listenHeadSm 3.4s ease-in-out infinite}
+body[data-state=searching] .avatar img,body[data-state=repro] .avatar img,body[data-state=writing] .avatar img{animation:workHeadSm 4.2s ease-in-out infinite}
+body[data-state=awake] .avatar img,body[data-state=done] .avatar img{animation:idleHeadSm 5.4s ease-in-out infinite}
+body[data-state=sleeping] .avatar img{animation:sleepHeadSm 5.2s ease-in-out infinite}
+@keyframes speakHead{0%,100%{transform:translate(0,0) rotate(-1deg) scale(1.08)}22%{transform:translate(2.5px,-1.5px) rotate(1.3deg) scale(1.1)}48%{transform:translate(-2px,1px) rotate(-.6deg) scale(1.085)}71%{transform:translate(1.5px,2px) rotate(.9deg) scale(1.095)}86%{transform:translate(-1px,-.5px) rotate(-1.4deg) scale(1.09)}}
+@keyframes speakHeadSm{0%,100%{transform:translate(0,0) rotate(-1.2deg) scale(.94)}25%{transform:translate(1.6px,-1px) rotate(1.5deg) scale(.96)}52%{transform:translate(-1.4px,.8px) rotate(-.7deg) scale(.935)}78%{transform:translate(1px,1.4px) rotate(1deg) scale(.95)}}
+@keyframes listenHeadSm{0%,100%{transform:translate(1px,0) rotate(1.6deg) scale(1.13)}40%{transform:translate(-1px,-1px) rotate(.4deg) scale(1.15)}75%{transform:translate(.5px,1px) rotate(2deg) scale(1.12)}}
+@keyframes workHeadSm{0%,100%{transform:translate(-1.6px,0) rotate(-1.4deg) scale(1.13)}30%{transform:translate(1.6px,-1px) rotate(1.2deg) scale(1.15)}58%{transform:translate(.6px,1.2px) rotate(.5deg) scale(1.12)}82%{transform:translate(-1px,.6px) rotate(-.9deg) scale(1.14)}}
+@keyframes idleHeadSm{0%,100%{transform:translate(0,0) rotate(-.7deg) scale(1.11)}35%{transform:translate(1.4px,-.8px) rotate(.8deg) scale(1.13)}70%{transform:translate(-1.2px,.6px) rotate(-1deg) scale(1.12)}}
+@keyframes sleepHeadSm{0%,100%{transform:translate(0,.8px) rotate(-.8deg) scale(1.1)}50%{transform:translate(-.8px,-.6px) rotate(.6deg) scale(1.13)}}
+@media(prefers-reduced-motion:reduce){.mascot video,.mascot img,.avatar img{animation:none!important}}
+
+/* THICK recessed reference: deeper shadows, chunky pills, bordered scrolling cards */
+:root{--raised:14px 14px 34px #b9c2d1,-14px -14px 34px #ffffff;
+--raised-sm:7px 7px 16px #bcc5d4,-7px -7px 16px #ffffff;
+--inset:inset 8px 8px 18px #bcc5d4,inset -8px -8px 18px #ffffff;
+--inset-sm:inset 5px 5px 12px #c0c9d8,inset -5px -5px 12px #ffffff}
+body{background:#fcfcfc}
+.topbar,.strip,.voice{border:1px solid #ffffffcc;box-shadow:var(--raised),inset 0 1px 0 #fff}
+.card{border:1px solid #ffffffd9;box-shadow:var(--raised),inset 0 1px 0 #fff,inset 0 -1px 0 #d5dce7;
+ max-height:600px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#c3ccd9 transparent}
+.card::-webkit-scrollbar,.well::-webkit-scrollbar,#connCatalog::-webkit-scrollbar{width:14px}
+.card::-webkit-scrollbar-thumb,.well::-webkit-scrollbar-thumb,#connCatalog::-webkit-scrollbar-thumb{
+ background:linear-gradient(145deg,#f4f7fb,#dbe2ec);border-radius:999px;border:3px solid var(--panel);
+ box-shadow:3px 3px 8px #bcc5d4,-3px -3px 8px #fff}
+.card::-webkit-scrollbar-track{background:transparent}
+.well{border:1px solid #e3e3e3;box-shadow:var(--inset),inset 0 0 0 1px #ffffff88;max-height:340px;overflow-y:auto}
+.item,.conn,.hack{border:1px solid #ffffffb3;box-shadow:var(--inset-sm),inset 0 1px 0 #ffffff99}
+.btn{border:1px solid #ffffffcc;box-shadow:var(--raised-sm),inset 0 1px 0 #fff;padding:13px 24px}
+.btn:active{box-shadow:var(--inset-sm)}
+.chip,.dots,.seg{border:1px solid #ffffffb3;box-shadow:var(--raised-sm),inset 0 1px 0 #fff}
+.dots,.seg{box-shadow:var(--inset-sm)}
+.dots a.on,.seg button.on{box-shadow:var(--raised-sm),inset 0 1px 0 #fff}
+.search{border:1px solid #e3e3e3;box-shadow:var(--inset)}
+.switch{border:1px solid #ffffffb3;box-shadow:var(--inset-sm)}
+.switch:after{box-shadow:var(--raised-sm),inset 0 1px 0 #fff}
+.track,.bar{height:12px;border:1px solid #ffffff99;box-shadow:var(--inset-sm)}
+.track em{width:28px;height:28px;border:1px solid #ffffffcc;box-shadow:var(--raised-sm)}
+.mascot{border:1px solid #ffffffcc;box-shadow:var(--raised)}
+.voice input,#voiceAnswer{border:1px solid #e3e3e3;box-shadow:var(--inset)}
+select,input[type=text],input[type=url],input[type=datetime-local]{border:1px solid #e3e3e3!important;box-shadow:var(--inset-sm)}
+.hack-form{display:grid;gap:10px;margin-top:14px}
+.hack-form label{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--faint);font-weight:600}
+.hack-form input{width:100%;padding:12px 14px;border-radius:16px;background:var(--panel);font:inherit;color:var(--ink)}
+.checkrow{display:flex;gap:11px;align-items:center;padding:10px 12px;border-radius:16px;box-shadow:var(--inset-sm);border:1px solid #ffffffb3;margin-bottom:9px;font-size:13.5px;cursor:pointer}
+.checkrow input{width:20px;height:20px;accent-color:var(--orange);flex:none}
+.checkrow.done span{text-decoration:line-through;color:var(--mut)}
+.countdown{font-size:30px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+@media(max-width:720px){.card{max-height:520px}}
+
+/* visible status report for every action */
+#statusToast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,140%);z-index:60;
+ max-width:min(92vw,560px);background:var(--panel);border:1px solid #ffffffcc;border-radius:22px;
+ box-shadow:var(--raised),inset 0 1px 0 #fff;padding:15px 20px;font-size:14px;font-weight:500;
+ display:flex;gap:11px;align-items:center;transition:transform .45s cubic-bezier(.22,1,.36,1);cursor:pointer}
+#statusToast.show{transform:translate(-50%,0)}
+#statusToast .sdot{width:10px;height:10px;border-radius:50%;flex:none;background:#9aa5b3}
+#statusToast.working .sdot{background:var(--cyan);animation:pulse 1s infinite}
+#statusToast.success .sdot{background:var(--green)}
+#statusToast.failure .sdot{background:var(--red)}
+@media(max-width:720px){#statusToast{bottom:14px;width:calc(100vw - 28px)}}
+
+/* smoother edges: soft rounded anti-aliased shadows everywhere */
+body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+:root{--raised:16px 16px 40px #c2cad8,-16px -16px 40px #ffffff;
+--raised-sm:8px 8px 20px #c6cedd,-8px -8px 20px #ffffff;
+--inset:inset 9px 9px 22px #c2cad8,inset -9px -9px 22px #ffffff;
+--inset-sm:inset 6px 6px 15px #c8d0de,inset -6px -6px 15px #ffffff}
+.card{border-radius:36px}.strip,.voice{border-radius:34px}.topbar{border-radius:999px}
+.item,.conn,.hack{border-radius:24px}.well{border-radius:26px}
+.btn{border-radius:999px}.search{border-radius:999px}
+.mascot{border-radius:32px}.toast{border-radius:26px}
+.checkrow{border-radius:20px}.hack-form input{border-radius:20px}
+#statusToast{border-radius:26px}
+@media(max-width:720px){.card{border-radius:32px}.topbar{border-radius:32px}.mascot{border-radius:24px}}
+
+/* Her OWN mouth, animated: jaw layer is a clipped copy of her actual face.
+   No added mouth/lips overlay anywhere. Speaking shows front face; the
+   lower-face copy moves a few px with syllables, feather-masked. */
+.jaw{position:absolute;inset:0;z-index:2;pointer-events:none;opacity:0;transition:opacity .3s;
+ -webkit-mask-image:radial-gradient(ellipse 30% 17% at 50% 87%,#000 55%,transparent 78%);
+ mask-image:radial-gradient(ellipse 30% 17% at 50% 87%,#000 55%,transparent 78%)}
+.jaw img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 22%;
+ filter:saturate(.82) brightness(1.09) contrast(.95);
+ transform:translateY(var(--jaw,0px));transform-origin:50% 82%}
+.avatar .jaw{-webkit-mask-image:radial-gradient(ellipse 32% 18% at 50% 84%,#000 55%,transparent 78%);
+ mask-image:radial-gradient(ellipse 32% 18% at 50% 84%,#000 55%,transparent 78%)}
+.avatar .jaw img{object-position:center 28%}
+body[data-state=speaking] .jaw{opacity:1;animation:speakHead 3.6s ease-in-out infinite}
+body[data-state=speaking] .avatar .jaw{animation:speakHeadSm 3.6s ease-in-out infinite}
+body[data-state=speaking] .mascot{background:#000}
+body[data-state=speaking] .mascot img.s-done{opacity:1;object-position:center 10%;animation:speakFront 3.6s ease-in-out infinite}
+body[data-state=speaking] .jaw img{object-position:center 10%}
+body[data-state=speaking] .jaw{animation:speakFront 3.6s ease-in-out infinite;
+ -webkit-mask-image:radial-gradient(ellipse 30% 16% at 50% 84%,#000 55%,transparent 78%);
+ mask-image:radial-gradient(ellipse 30% 16% at 50% 84%,#000 55%,transparent 78%)}
+body[data-state=speaking] .avatar img{object-position:center 12%}
+@keyframes speakFront{0%,100%{transform:translate(0,0) rotate(-1deg) scale(.84)}22%{transform:translate(2.5px,-1.5px) rotate(1.3deg) scale(.855)}48%{transform:translate(-2px,1px) rotate(-.6deg) scale(.835)}71%{transform:translate(1.5px,2px) rotate(.9deg) scale(.845)}86%{transform:translate(-1px,-.5px) rotate(-1.4deg) scale(.85)}}
+body[data-state=speaking] .mascot video{opacity:0}
+.mascot video{transition:opacity .4s}
+@media(prefers-reduced-motion:reduce){.jaw{animation:none!important}.jaw img{transform:none}}
+
+/* smooth scroll fix: no scroll trapping/seizing page<->card */
+html{scroll-behavior:auto;overscroll-behavior-y:auto}
+body{overscroll-behavior-y:auto;touch-action:pan-x pan-y pinch-zoom}
+.card{touch-action:pan-y;overscroll-behavior:auto}
+.well,#connCatalog{overscroll-behavior:auto;touch-action:pan-x pan-y;-webkit-overflow-scrolling:touch;scroll-behavior:auto}
+.mascot video,.mascot img,.avatar img{will-change:auto}
+@media(max-width:1024px){
+ /* cards grow naturally on touch displays: one page scroller only,
+    finger on a card scrolls the page, never seizes inside the card */
+ .card{max-height:none!important;overflow:visible!important;overscroll-behavior:auto}
+ body.sweater-on .card{overflow:visible}
+ .well{max-height:300px}
+ /* lighter shadow blur = far less repaint while scrolling on phones */
+ :root{--raised:8px 8px 20px #c9d1de,-8px -8px 20px #ffffff;
+ --raised-sm:5px 5px 12px #ccd4e0,-5px -5px 12px #ffffff;
+ --inset:inset 5px 5px 13px #c9d1de,inset -5px -5px 13px #ffffff;
+ --inset-sm:inset 4px 4px 10px #ccd4e0,inset -4px -4px 10px #ffffff}
+}
+@media(min-width:1025px){
+ /* desktop keeps in-card scroll, but wheel chains to page at card edge */
+ .card{overscroll-behavior:auto;-webkit-overflow-scrolling:touch}
+}
+
+/* REFERENCE-EXACT recessed blue-grey (sampled: bg #eceff4, well #e3e6ed) */
+:root{--bg:#e9edf4;--panel:#f2f4f9;--ink:#171b22;--mut:#5d6776;--faint:#8b95a6;
+--raised:14px 14px 32px #b7c1d4,-14px -14px 32px #ffffff;
+--raised-sm:7px 7px 16px #bcc6d8,-7px -7px 16px #ffffff;
+--inset:inset 8px 8px 18px #b4bfd2,inset -8px -8px 18px #ffffff;
+--inset-sm:inset 5px 5px 12px #bcc6d8,inset -5px -5px 12px #ffffff}
+body:not(.sweater-on){background:#e9edf4}
+body:not(.sweater-on) .topbar,body:not(.sweater-on) .strip,body:not(.sweater-on) .card,
+body:not(.sweater-on) .voice{background:#f2f4f9;border:1px solid #ffffffb8;
+ box-shadow:14px 14px 32px #b7c1d4,-14px -14px 32px #ffffff,inset 0 1px 0 #fff}
+body:not(.sweater-on) .well,body:not(.sweater-on) .search,body:not(.sweater-on) .voice input,
+body:not(.sweater-on) #voiceAnswer,body:not(.sweater-on) #heardStatus,
+body:not(.sweater-on) select,body:not(.sweater-on) input[type=text],
+body:not(.sweater-on) input[type=url],body:not(.sweater-on) input[type=datetime-local]{
+ background:#e8ecf3;border:1px solid #d7dde8;
+ box-shadow:inset 8px 8px 18px #b4bfd2,inset -8px -8px 18px #ffffff}
+body:not(.sweater-on) .item,body:not(.sweater-on) .conn,body:not(.sweater-on) .hack,
+body:not(.sweater-on) .checkrow{background:#eef1f7;border:1px solid #ffffffa6;
+ box-shadow:inset 5px 5px 12px #bcc6d8,inset -5px -5px 12px #ffffff}
+body:not(.sweater-on) .btn,body:not(.sweater-on) .chip{background:#f2f4f9;border:1px solid #ffffffcc;
+ box-shadow:7px 7px 16px #bcc6d8,-7px -7px 16px #ffffff,inset 0 1px 0 #fff}
+body:not(.sweater-on) .btn:active{box-shadow:inset 5px 5px 12px #bcc6d8,inset -5px -5px 12px #ffffff}
+body:not(.sweater-on) .dots,body:not(.sweater-on) .seg,body:not(.sweater-on) .switch,
+body:not(.sweater-on) .track,body:not(.sweater-on) .bar{background:#e8ecf3;
+ box-shadow:inset 5px 5px 12px #b4bfd2,inset -5px -5px 12px #ffffff}
+body:not(.sweater-on) .dots a.on,body:not(.sweater-on) .seg button.on,
+body:not(.sweater-on) .switch:after,body:not(.sweater-on) .track em{background:#f6f8fc;
+ box-shadow:6px 6px 14px #bcc6d8,-6px -6px 14px #ffffff}
+body:not(.sweater-on) .conn .ic,body:not(.sweater-on) .toast .ic{background:#f2f4f9;
+ box-shadow:6px 6px 14px #bcc6d8,-6px -6px 14px #ffffff}
+.card{border-radius:30px}.well{border-radius:24px}.item,.conn,.hack{border-radius:22px}
+@media(max-width:1024px){:root{--raised:9px 9px 22px #bcc6d8,-9px -9px 22px #ffffff;
+--inset:inset 6px 6px 14px #b8c2d4,inset -6px -6px 14px #ffffff}}
+
+/* REFERENCE scrollbars: thick white pill thumb in a recessed groove.
+   Applied to every scroll area (page, cards, wells, catalog, inputs). */
+*{scrollbar-width:auto;scrollbar-color:#ffffff #e6ebf2}
+*::-webkit-scrollbar{width:28px;height:28px}
+*::-webkit-scrollbar-track{background:#e6ebf2;border-radius:999px;
+ box-shadow:inset 5px 5px 11px #b4bfd2,inset -5px -5px 11px #ffffff}
+*::-webkit-scrollbar-thumb{background:linear-gradient(145deg,#ffffff,#f4f7fb);
+ border-radius:999px;border:4px solid #e6ebf2;background-clip:padding-box;
+ box-shadow:4px 4px 10px #b9c3d5,-4px -4px 10px #ffffff,inset 1px 1px 2px #ffffff}
+*::-webkit-scrollbar-thumb:hover{background:linear-gradient(145deg,#ffffff,#eef3fa);background-clip:padding-box}
+*::-webkit-scrollbar-thumb:active{background:linear-gradient(145deg,#f4f7fb,#e8eef7);background-clip:padding-box}
+*::-webkit-scrollbar-corner{background:#e6ebf2}
+.card{scrollbar-color:#ffffff #e6ebf2}
+body.sweater-on *{scrollbar-color:#fffdf4 #efe3c8}
+body.sweater-on *::-webkit-scrollbar-track{background:#efe3c8;
+ box-shadow:inset 5px 5px 11px #cbb98d,inset -5px -5px 11px #fffdf4}
+body.sweater-on *::-webkit-scrollbar-thumb{background:linear-gradient(145deg,#fffdf4,#f7ecd2);
+ border-color:#efe3c8;background-clip:padding-box;
+ box-shadow:4px 4px 10px #cbb98d,-4px -4px 10px #fffdf4}
+@media(max-width:720px){
+ *::-webkit-scrollbar{width:22px;height:22px}
+ *::-webkit-scrollbar-thumb{border-width:3px}
+}
+
+/* MAXIMIZED CHAT (approved sample): □ expands Talk/Ask over the homepage,
+   ✕ restores every card. Large desktop keeps Live Agent Logs beside chat,
+   tracking her exact current actions; smaller displays get full chat +
+   a live-action bar. */
+.voice-head{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+.voice-head h3{margin:0!important}
+.chat-iconbtn{margin-left:auto;width:42px;height:42px;border-radius:14px;border:1px solid #ffffffcc;background:var(--panel);box-shadow:var(--raised-sm);font-size:18px;line-height:1;color:var(--ink);cursor:pointer;flex:none;display:grid;place-items:center}
+.chat-iconbtn:active{box-shadow:var(--inset-sm)}
+.chathead,.chat-thread,.chat-mobilebar{display:none}
+.logs-card .logdot{display:none}
+.max-log-note{display:none}
+body.chat-max .wrap{max-width:1460px;display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:26px;align-items:stretch}
+body.chat-max .topbar{grid-column:1/-1}
+body.chat-max .marquee,body.chat-max .head,body.chat-max .strip,body.chat-max footer{display:none!important}
+body.chat-max #app{grid-column:2;grid-row:2;min-width:0}
+body.chat-max #app .view,body.chat-max #app .grid,body.chat-max #app .col{display:block;margin:0}
+body.chat-max #app .card:not(.logs-card){display:none!important}
+body.chat-max .logs-card{display:flex;flex-direction:column;min-height:calc(100vh - 150px);max-height:none;overflow:visible;padding:24px;border-radius:30px}
+body.chat-max .logs-card h3{margin-bottom:16px;display:flex;align-items:center;justify-content:flex-start;text-align:left;gap:9px}
+body.chat-max .logs-card .logdot{display:block;width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 0 4px #12a97826;flex:none}
+body.chat-max .logs-card .well{flex:1;max-height:none;min-height:0;border-radius:24px;padding:18px;font:12.5px/1.75 ui-monospace,Menlo,monospace;color:#39434f;overflow:auto;white-space:pre-wrap}
+body.chat-max .logs-card .well .t{color:var(--faint)}
+body.chat-max .logs-card .well .o{color:var(--orange);font-weight:700}
+body.chat-max .logs-card .well .now{display:block;background:#f6f8fc;border-radius:12px;padding:8px 10px;margin:6px -6px;box-shadow:var(--raised-sm);color:var(--ink)}
+body.chat-max .max-log-note{display:block;margin-top:16px;font-size:12.5px;color:var(--mut);line-height:1.55}
+body.chat-max .voice{grid-column:1;grid-row:2;margin:0;padding:24px;border-radius:30px;display:flex!important;flex-direction:column;min-height:calc(100vh - 150px)}
+body.chat-max .voice-head{display:none}
+body.chat-max .chathead{display:flex;align-items:center;gap:16px;padding-bottom:18px;border-bottom:1px solid #d7dde8;order:0}
+body.chat-max .chat-thread{order:1}
+.chat-mascot{width:64px;height:64px;border-radius:20px;overflow:hidden;background:#000;box-shadow:var(--raised-sm);flex:none}
+.chat-mascot img{width:100%;height:100%;object-fit:cover;object-position:center 22%;display:block}
+.chathead h1{font-size:22px;letter-spacing:-.02em;line-height:1.15}
+.chathead p{color:var(--mut);font-size:13.5px;margin-top:3px}
+.chathead p b{color:var(--cyan);font-weight:600}
+body.chat-max .chat-thread{flex:1;overflow:auto;padding:24px 22px;display:flex;flex-direction:column;gap:20px;min-height:0;background:#dde3ee;border:1px solid #c9d2e0;border-radius:24px;box-shadow:inset 14px 14px 30px #aebbd0,inset -14px -14px 30px #f4f7fc;margin-top:18px}
+.chat-msg{max-width:78%;padding:0;border:0;border-radius:0;background:transparent;box-shadow:none;line-height:1.65;font-size:15px;overflow-wrap:anywhere;white-space:pre-wrap}
+.chat-msg.her{align-self:flex-start;background:#f7f9fc;border-radius:34px;padding:18px 24px;color:#2c3542}
+.chat-msg.me{align-self:flex-end;text-align:left;color:#fff;background:#000;border-radius:34px;padding:18px 24px}
+.chat-msg.me small{color:rgba(255,255,255,.62)}
+.chat-msg small{display:block;margin-top:8px;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--faint)}
+.chat-msg .live{color:var(--cyan);font-weight:600}
+body.sweater-on .chat-msg.her{background:#f6ead2}
+body.chat-max .voice .row2{display:contents}
+.chat-typebox,.chat-toggles{display:contents}
+.kite-btn{display:none}
+body.chat-max .chat-typebox{display:block;position:relative;order:2;width:100%;margin-top:18px;padding-top:18px;border-top:1px solid #d7dde8}
+body.chat-max .chat-typebox input{width:100%;min-width:0;padding-right:64px;box-sizing:border-box}
+body.chat-max #askBtn{display:none}
+body.chat-max .kite-btn{display:grid;place-items:center;position:absolute;right:6px;bottom:6px;width:44px;height:44px;border-radius:50%;border:1px solid #ff8a55;background:var(--orange);box-shadow:var(--raised-sm);cursor:pointer;color:#fff;padding:0}
+body.chat-max .kite-btn svg{width:20px;height:20px;margin-left:-2px}
+body.chat-max .kite-btn:active{box-shadow:var(--inset-sm)}
+body.chat-max .chat-mobilebar{display:flex;align-items:center;gap:9px;order:3;width:100%;box-sizing:border-box;margin-top:14px;background:#e8ecf3;border:1px solid #d7dde8;box-shadow:var(--inset-sm);border-radius:999px;padding:12px 18px;font-size:13px;color:var(--mut)}
+body.chat-max .chat-mobilebar .dot{width:7px;height:7px;border-radius:50%;background:var(--cyan);box-shadow:0 0 0 4px #0aa7c226;flex:none}
+body.chat-max .chat-mobilebar b{color:var(--cyan);font-weight:600}
+body.chat-max .chat-toggles{display:flex;gap:12px;flex-wrap:wrap;align-items:center;order:4;width:100%;box-sizing:border-box;margin-top:14px;padding:2px 4px}
+body.chat-max .chat-toggles .tog-lab{font-size:13px}
+body.chat-max #micBtn{order:5;width:100%;min-height:52px;font-size:15px;margin-top:14px;flex:none}
+body.chat-max .chat-typebox,body.chat-max .chat-mobilebar,body.chat-max .chat-toggles,body.chat-max .chathead{flex:none}
+body.chat-max #heardStatus,body.chat-max #statusToast{display:none!important}
+body.chat-max #voiceAnswer{order:7}
+/* normal card keeps its original order: toggles, input, Talk, Ask */
+body:not(.chat-max) #voiceToggle{order:1}
+body:not(.chat-max) .chat-toggles .tog-lab:nth-of-type(1){order:2}
+body:not(.chat-max) #listenToggle{order:3}
+body:not(.chat-max) .chat-toggles .tog-lab:nth-of-type(2){order:4}
+body:not(.chat-max) #voiceInput{order:5}
+body:not(.chat-max) #micBtn{order:6}
+body:not(.chat-max) #askBtn{order:7}
+body.chat-max .lab-extra{display:none}
+body.chat-max #voiceAnswer{display:none!important}
+@media(max-width:1100px){
+ body.chat-max .wrap{grid-template-columns:1fr}
+ body.chat-max #app{display:none}
+ body.chat-max .voice{grid-column:1;min-height:calc(100vh - 140px)}
+ body.chat-max .chat-mobilebar{display:flex;align-items:center;gap:9px;margin-top:14px;background:#e8ecf3;border:1px solid #d7dde8;box-shadow:var(--inset-sm);border-radius:999px;padding:11px 16px;font-size:12.5px;color:var(--mut)}
+ .chat-mobilebar .dot{width:7px;height:7px;border-radius:50%;background:var(--cyan);box-shadow:0 0 0 4px #0aa7c226;flex:none}
+ .chat-mobilebar b{color:var(--cyan)}
+}
+@media(max-width:720px){
+ /* maximized chat owns the whole phone screen: no topbar, card fills
+    the viewport, thread flexes to all leftover height, composer bottom */
+ body.chat-max .topbar{display:none}
+ body.chat-max .wrap{padding:6px;gap:0}
+ body.chat-max .voice{padding:10px;height:calc(100dvh - 12px);min-height:0;box-sizing:border-box;border-radius:24px}
+ body.chat-max .chathead{padding-bottom:8px;gap:10px}
+ body.chat-max .chat-mascot{width:40px;height:40px;border-radius:13px}
+ body.chat-max .chathead h1{font-size:17px}
+ body.chat-max .chathead p{font-size:12px}
+ body.chat-max .chat-iconbtn{width:36px;height:36px;border-radius:12px}
+ body.chat-max .chat-thread{margin-top:10px;padding:14px 12px;gap:12px;border-radius:20px}
+ body.chat-max .chat-typebox{margin-top:10px;padding-top:10px}
+ body.chat-max .voice input{min-height:48px}
+ body.chat-max .kite-btn{width:38px;height:38px;right:5px;bottom:5px}
+ body.chat-max .chat-mobilebar{margin-top:8px;padding:7px 12px;font-size:12px}
+ body.chat-max .chat-toggles{margin-top:8px;gap:8px}
+ body.chat-max .chat-toggles .switch{transform:scale(.82);margin:-4px -6px}
+ body.chat-max .chat-toggles .tog-lab{font-size:12.5px}
+ body.chat-max #micBtn{margin-top:8px;min-height:42px;font-size:14px;padding:8px 16px}
+ .chat-msg{max-width:88%;font-size:14.5px}
+ .chat-mascot{width:52px;height:52px;border-radius:16px}
+ .chathead h1{font-size:19px}
+ body.chat-max .voice input{font-size:16px}
+}
+
+/* ===== CONSOLIDATED DESIGN (approved sample): 21 cards→9, primaries+menus ===== */
+:root{--bg:#e9edf4;--panel:#f2f4f9;--raised:16px 16px 34px #b7c0d0,-16px -16px 34px #fff;--raised-sm:6px 6px 14px #bcc5d4,-6px -6px 14px #fff;--inset:inset 9px 9px 20px #b7c0d0,inset -9px -9px 20px #fff;--inset-sm:inset 5px 5px 12px #bcc5d4,inset -5px -5px 12px #fff}
+body{background:linear-gradient(#eef1f6,#e2e7ef)}
+.wrap{max-width:1440px;padding:16px 26px 40px}
+.topbar{background:#eceff4;border:1px solid #ffffffa6;border-radius:999px;padding:10px 14px;gap:14px}
+.dots{background:#e6eaf1;box-shadow:var(--inset-sm);padding:5px;overflow-x:auto}
+.dots a{width:auto;height:auto;padding:9px 14px;font-size:13.5px;font-weight:600;color:#646e7d;white-space:nowrap}
+.dots a.on{background:#f5f7fb;color:var(--orange);box-shadow:var(--raised-sm)}
+.crumb,#clock{display:none!important}
+.chip{background:none;box-shadow:none;padding:0;font-size:13.5px;font-weight:600;margin-left:auto}
+.strip{display:none!important}
+.head{padding:26px 4px 16px;gap:18px;align-items:flex-end}
+.mascot{width:56px;height:56px;border-radius:18px}
+.head h1{font-size:34px}
+.head p{color:#646e7d}
+.head-stats{margin-left:auto;display:flex;gap:26px;text-align:right}
+.head-stats small{display:block;color:#8a94a5;font-size:11px;letter-spacing:.1em;text-transform:uppercase}
+.head-stats b{font-size:17px;font-variant-numeric:tabular-nums}
+.grid{grid-template-columns:1.5fr 1fr;gap:24px;margin-top:0}
+.card{background:#eceff4;border:1px solid #ffffffa6;border-radius:32px;padding:24px}
+.item,.conn{background:transparent;box-shadow:none;border-radius:0;padding:13px 2px;margin:0;border-bottom:1px solid #dde3ee}
+.item:last-child,.conn:last-child{border-bottom:0}
+.well{background:#dde3ee;box-shadow:var(--inset);border-radius:22px}
+.search{background:#e6eaf1;box-shadow:var(--inset-sm)}
+.btn{background:#f5f7fb;box-shadow:8px 8px 18px #bcc5d4,-8px -8px 18px #fff;padding:12px 20px}
+.voice{background:#eceff4;border:1px solid #ffffffa6;border-radius:32px;padding:24px;margin:0;box-shadow:var(--raised)}
+.tabbar{display:flex;align-items:center;gap:10px;margin-bottom:16px}
+.tabs{display:flex;gap:2px;background:#e6eaf1;border-radius:999px;padding:4px;box-shadow:var(--inset-sm);overflow-x:auto}
+.tabs button{border:0;background:none;padding:7px 13px;border-radius:999px;font:600 13px Inter,system-ui;color:#646e7d;cursor:pointer;white-space:nowrap}
+.tabs button.on{background:#f5f7fb;color:#20242c;box-shadow:var(--raised-sm)}
+.menu-wrap{margin-left:auto;position:relative}
+.menu-btn{width:38px;height:38px;border-radius:50%;border:0;background:#f5f7fb;box-shadow:var(--raised-sm);font-size:17px;cursor:pointer;color:#646e7d}
+.menu-pop{display:none;position:absolute;right:0;top:46px;z-index:40;background:#f5f7fb;border-radius:20px;box-shadow:var(--raised);padding:10px;min-width:200px}
+.menu-pop.open{display:grid;gap:8px}
+.menu-pop .btn{box-shadow:none;background:transparent;text-align:left;padding:10px 12px;border-radius:14px}
+.menu-pop .btn:hover{background:#e6eaf1}
+.tab-panel>.card{background:transparent;border:0;box-shadow:none;padding:0;border-radius:0}
+.tab-panel>.card>h3{display:none}
+details.exp{padding:10px 2px;border-bottom:1px solid #dde3ee}
+details.exp>summary{cursor:pointer;font-weight:650;list-style:none}
+details.exp>summary::-webkit-details-marker{display:none}
+details.exp>summary:after{content:"›";float:right;color:#8a94a5}
+details.exp[open]>summary:after{transform:rotate(90deg)}
+.exp-inner{padding:10px 0 4px;color:#646e7d;font-size:14px;line-height:1.55}
+.exp-inner .card{background:transparent;border:0;box-shadow:none;padding:0}
+.exp-inner .card>h3{display:none}
+.fly-status{font-size:13px;color:#646e7d;line-height:1.55;white-space:pre-wrap;word-break:break-word}
+body.sweater-on .card,body.sweater-on .voice{background:#fbf3df}
+@media(max-width:900px){.wrap{padding:10px 12px 30px}.topbar{border-radius:28px;flex-wrap:wrap}.head{flex-wrap:wrap;padding:20px 2px 14px}.head h1{font-size:27px}.head-stats{margin:0;text-align:left;gap:20px;flex-wrap:wrap}.grid{grid-template-columns:1fr;gap:18px}.card,.voice{padding:20px;border-radius:28px}.dots{order:3;width:100%}.chip{margin-left:0}}
+/* maximized chat unchanged, voice may live inside overview grid */
+body.chat-max #app,body.chat-max #app .view,body.chat-max #app .grid{display:contents}
+body.chat-max .voice{grid-column:1;grid-row:2}
+body.chat-max .logs-card{grid-column:2;grid-row:2}
+@media(max-width:1100px){body.chat-max #app{display:contents}body.chat-max .logs-card{display:none!important}}
+body.chat-max .consolidated,body.chat-max .tab-panel{display:contents!important}
+body.chat-max .tabbar{display:none!important}
+.tab-panel>.card,.exp-inner .card{background:transparent!important;border:0!important;box-shadow:none!important;padding:0!important;max-height:none!important;overflow:visible!important}
+.dots a{flex:none!important}
+@media(max-width:900px){.dots{justify-content:flex-start!important}.topbar{display:flex!important}}
+.consolidated .item,.consolidated .conn{background:transparent!important;box-shadow:none!important}
+/* mobile maximized overflow fix: grid track must shrink below content */
+html,body{max-width:100%;overflow-x:clip}
+body.chat-max .wrap{width:100%;max-width:1460px;box-sizing:border-box}
+body.chat-max .voice,body.chat-max .chathead,body.chat-max .chat-thread,body.chat-max .chat-typebox{min-width:0;max-width:100%}
+body.chat-max .chathead>div:not(.chat-mascot){min-width:0;flex:1}
+body.chat-max .chat-mascot{flex:none}
+body.chat-max .chathead h1,body.chat-max .chathead p{overflow-wrap:anywhere}
+@media(max-width:1100px){body.chat-max .wrap{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:720px){
+ body.chat-max .topbar{display:none!important}
+ body.chat-max .wrap{width:100dvw;max-width:100dvw;padding:6px;grid-template-columns:minmax(0,1fr)}
+ body.chat-max .voice{width:100%;max-width:100%}
+ body.chat-max .chat-typebox input{width:100%;min-width:0}
+ body.chat-max .chat-mobilebar{width:100%;min-width:0}
+ body.chat-max .chat-mobilebar span{min-width:0;overflow-wrap:anywhere}
+}
+
+/* Fly / System expanders in Settings */
+.fly-card{margin-top:26px}.fly-note{font-size:13px;color:var(--mut);line-height:1.55;margin:10px 0}
+.fly-lock{color:var(--red);letter-spacing:.08em}
+.fly-exp{background:var(--panel);border-radius:22px;box-shadow:var(--inset-sm);margin-top:14px;overflow:hidden}
+.fly-exp summary{cursor:pointer;padding:16px 20px;font-weight:600;font-size:14.5px;list-style:none}
+.fly-exp summary::-webkit-details-marker{display:none}
+.fly-exp summary:after{content:"▸";float:right;color:var(--orange)}
+.fly-exp[open] summary:after{content:"▾"}
+.fly-body{padding:4px 20px 20px}.fly-body h4{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--faint);margin:16px 0 10px}
+.fly-well{max-height:300px;overflow:auto;margin:10px 0}
+.fly-form{display:grid;gap:10px;margin-top:14px}
+.fly-form input,.fly-form select,.fly-form textarea,.fly-card select{width:100%;padding:12px 14px;border-radius:16px;border:0;background:var(--panel);box-shadow:var(--inset-sm);font:inherit;color:var(--ink)}
+.fly-card .btn.danger{color:#b42318}
+.fly-card .actions select{width:auto;min-width:150px}
+body.sweater-on .fly-exp,body.sweater-on .fly-form input,body.sweater-on .fly-form textarea{background:#f6ead2}
+@media(max-width:720px){.fly-body{padding:4px 14px 16px}.fly-exp summary{padding:15px 16px}}
+
+/* ===== TIMELINE + SMALL NAV (approved sample, grafted on previous design) ===== */
+.dots a{display:inline-flex;align-items:center;gap:7px}
+.dots a svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.timeline{background:#fff;border:1px solid #e5e8ee;border-radius:22px;padding:18px;margin-bottom:16px}
+.timeline .mono{font-family:ui-monospace,monospace;color:#7a8190;font-size:13px;margin-bottom:14px}
+.tl{border-left:2px solid #e3e6ec;margin-left:10px;padding-left:22px;display:grid;gap:18px}
+.tl>div{position:relative}.tl i{position:absolute;left:-33px;top:1px;width:20px;height:20px;border-radius:50%;background:#fff;border:2px solid #2f6bff}
+.tl .ok i{border-color:#18a957}.tl .ok i:after{content:"\2713";position:absolute;inset:0;display:grid;place-items:center;color:#18a957;font-size:11px;font-style:normal;font-weight:800}
+.tl .bad i{border-color:#e5484d}.tl .bad i:after{content:"\00d7";position:absolute;inset:0;display:grid;place-items:center;color:#e5484d;font-size:13px;font-style:normal;font-weight:800}
+.tl .run i{border-color:#2f6bff;border-top-color:transparent;animation:tlspin 1s linear infinite}
+@keyframes tlspin{to{transform:rotate(360deg)}}
+.tl b{font-size:15px}.tl small{display:block;color:#8a90a0;font-family:ui-monospace,monospace;margin-top:2px}
+body.sweater-on .timeline{background:#fffaf0}
+</style></head><body data-state="sleeping"><div class="wrap">
+<div class="topbar">
+ <div class="dots" id="dots">
+  <a href="/overview" title="Overview">1</a><a href="/watchlist" title="Watchlist">2</a><a href="/runs" title="Runs">3</a><a href="/digest" title="Digest">4</a><a href="/artifacts" title="Artifacts">5</a><a href="/connectors" title="Connectors">6</a><a href="/settings" title="Settings">7</a>
+ </div>
+ <div class="crumb">spriteops — <b id="crumbRepo">loading…</b></div>
+ <span class="sweater-lab">Sweater</span><button class="switch" id="sweaterSwitch" data-act="sweater" aria-label="Sweater mode"></button>
+ <div class="chip"><span class="dot"></span><span id="navState">Sleeping</span></div>
+ <div class="chip" id="clock">—</div>
+</div>
+
+<div class="marquee" aria-hidden="true"><span>★ UGLY SWEATER MODE ★ SHE SLEEPS TO ZERO ★ CREDENTIALS NEVER TOUCH THE SPRITE ★ HACK-MAS 2026 ★ NOW WITH 100% MORE KNIT ★ UGLY SWEATER MODE ★ SHE SLEEPS TO ZERO ★ CREDENTIALS NEVER TOUCH THE SPRITE ★ HACK-MAS 2026 ★ NOW WITH 100% MORE KNIT ★</span></div>
+<div class="head">
+ <div class="mascot">
+  <video id="mascotVid" muted playsinline preload="auto" poster="assets/state-sleeping-black.jpg"><source src="assets/mascot-loop-black.mp4"></video>
+  <img class="s-sleep" src="assets/state-sleeping-black.jpg" alt="SpriteOps sleeping">
+  <img class="s-run" src="assets/state-running-black.jpg" alt="">
+  <img class="s-done" src="assets/state-awake2-black.jpg" alt="SpriteOps done">
+  <img class="s-error" src="assets/state-error-black.jpg" alt="SpriteOps error">
+  
+ </div>
+ <div><h1 id="pageTitle">SpriteOps — The Autonomous DevOps &amp; Build Agent on Fly Sprites</h1>
+ <p id="pageSub">Autonomous personal AI agent running on Fly Sprites · Sleeping to Zero · Persistent Disk State</p></div>
+</div>
+
+<div class="strip">
+ <div class="ident"><span class="avatar"><img id="stripImg" src="assets/state-sleeping-black.jpg" alt=""></span>
+  <div><b>SpriteOps</b><span id="stripState">● Idle (Sleeping to Zero)</span></div></div>
+ <div class="cell"><small>Connector:</small><b id="stripConn">checking…</b></div>
+ <div class="cell"><small>Disk:</small><b id="stripDisk">checking…</b></div>
+ <div class="cell"><small>Idle Cost:</small><b id="stripCost">checking…</b></div>
+ <div class="spacer"></div>
+</div>
+
+<main id="app"></main>
+<section class="voice" id="talkCard" aria-label="Talk to SpriteOps">
+<div class="voice-head"><h3>Talk to SpriteOps</h3><button class="chat-iconbtn" id="chatMaxBtn" title="Maximize" aria-label="Maximize chat">□</button></div>
+<div class="chathead">
+ <div class="chat-mascot"><img id="chatMascotImg" src="assets/state-awake2-black.jpg" alt="SpriteOps"></div>
+ <div><h1>Talk to SpriteOps</h1><p id="chatPhase"><b>● Awake</b> · maximized chat, other cards hidden</p></div>
+ <button class="chat-iconbtn" id="chatRestoreBtn" title="Restore" aria-label="Restore chat">✕</button>
+</div>
+<div class="chat-thread" id="chatThread" aria-live="polite"></div>
+<div class="row2">
+<div class="chat-typebox"><input id="voiceInput" placeholder="Ask anything, or tell me to scan, sleep, toggle Sweater…" aria-label="Ask SpriteOps"><button class="kite-btn" id="kiteBtn" title="Send" aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4Z"/></svg></button><button class="btn primary" id="askBtn">Ask</button></div>
+<div class="chat-mobilebar" id="chatMobileBar"><span class="dot"></span><span id="chatMobileText">Live: <b>awake</b> · logs beside chat on large desktop</span></div>
+<div class="chat-toggles"><button class="switch" id="voiceToggle" aria-label="Voice feedback"></button><span class="tog-lab" style="font-size:13.5px;color:var(--mut)">Voice<span class="lab-extra"> feedback</span></span>
+<button class="switch" id="listenToggle" aria-label="Always listening"></button><span class="tog-lab" style="font-size:13.5px;color:var(--mut)">Always listening</span></div>
+<button class="btn" id="micBtn">🎙 Talk</button></div>
+<div id="heardStatus" role="status" aria-live="polite"></div>
+<div id="voiceAnswer" role="status"></div></section>
+<div id="listenIndicator" role="status" style="display:none;position:fixed;top:14px;right:14px;z-index:61;background:var(--panel);border:1px solid #ffffffcc;border-radius:999px;box-shadow:var(--raised-sm);padding:9px 15px;font-size:12.5px;font-weight:600;align-items:center;gap:8px"><span style="width:9px;height:9px;border-radius:50%;background:var(--red);animation:pulse 1.2s infinite"></span>Listening in background</div>
+<div id="statusToast" role="status" aria-live="polite"><span class="sdot"></span><span id="statusText"></span></div>
+<footer><span>SpriteOps · Fly.io Sprites</span><span>Hack-mas 2026 · Live on Sprite</span></footer>
+</div>
+<script>
+const GH='<svg viewBox="0 0 16 16" width="18" height="18" fill="#15181d"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.06-.01 1.93-.01 2.19 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>';
+const STATES={
+ sleeping:{label:'Sleeping',strip:'● Idle (Sleeping to Zero)',img:'assets/state-sleeping-black.jpg'},
+ waking:{label:'Waking',strip:'● Waking · disk mounting',img:'assets/state-awake2-black.jpg',seg:[1.0,2.6]},
+ searching:{label:'Searching repo',strip:'● Searching · GitHub connector',img:'assets/state-running-black.jpg',seg:[2.6,4.6],loop:true},
+ repro:{label:'Running repro',strip:'● Running repro · sandbox',img:'assets/state-running-black.jpg',seg:[4.6,7.9],loop:true},
+ writing:{label:'Writing digest',strip:'● Writing digest → artifacts',img:'assets/state-running-black.jpg',seg:[5.4,7.9],loop:true},
+ done:{label:'Done',strip:'● Done · artifact saved',img:'assets/state-awake2-black.jpg'},
+ awake:{label:'Awake',strip:'● Awake · ready',img:'assets/state-awake2-black.jpg'},
+ error:{label:'Error',strip:'● Error · state preserved',img:'assets/state-error-black.jpg'},
+ listening:{label:'Listening',strip:'● Listening…',img:'assets/state-awake2-black.jpg',seg:[1.0,2.6],loop:true},
+ speaking:{label:'Speaking',strip:'● Speaking…',img:'assets/state-awake2-black.jpg',seg:[1.7,2.75],loop:true}
+};
+let timers=[],segEnd=null,segLoop=false,segStart=0;
+function metrics(rows){return `<div class="card"><h3>Agent Metrics</h3>${rows.map(r=>`<div class="kv"><span>${r[0]}</span><b>${r[1]}</b></div>`).join('')}</div>`}
+function logs(lines){return `<div class="card logs-card"><h3><span class="logdot"></span>Live Agent Logs</h3><div class="well" id="maxLogsWell">${lines.join('\n')}</div><p class="max-log-note">Exact current actions, live. Chat stays beside the logs on large desktop; ✕ restores the homepage cards.</p></div>`}
+function automations(title,items,actions){return `<div class="card"><h3>${title}</h3>${items.map(i=>`<div class="item"><b>${i[0]}</b><p>${i[1]}</p>${i[3]?`<div class="bar"><i style="width:${i[3]}%"></i></div>`:''}<div class="meta"><span>${i[2]}</span><i>${i[4]||'Done'}</i></div></div>`).join('')}${actions?`<div class="actions">${actions}</div>`:''}</div>`}
+function connectors(extra){const on=DATA.mode==='sprites-connector';
+ const fl=(DATA.flow&&DATA.flow.flow)||{};const pend=((DATA.flow||{}).dispatches||[]).filter(d=>d.status==='pending_approval').length;
+ return `<div class="card"><h3>Connectors &amp; State Management</h3>
+<div class="conn"><div class="ic">${GH}</div><div><b>GitHub</b><span>${on?'Connected via Fly gateway':esc(DATA.mode)}</span></div>${on?'<span class="dot"></span>':''}</div>
+<div class="conn"><div class="ic">▦</div><div><b>Persistent Disk</b><span>${totals().artifacts} artifacts · ${fmtBytes(totals().disk_bytes)}</span></div><span class="dot"></span></div>
+<div class="conn"><div class="ic">⇶</div><div><b>Connector Flow</b><span>${fl.enabled?'Enabled for '+esc(fl.repo):'Not enabled'}${pend?' · '+pend+' awaiting approval':''}</span></div>${fl.enabled?'<span class="dot"></span>':''}</div>
+${extra||''}</div>`}
+const realLogs=()=>{const ev=DATA.events||[];
+ if(ev.length){const rows=[];for(const e of ev){const last=rows[rows.length-1];
+   if(last&&last.kind===e.kind&&last.detail===e.detail&&last.repo===e.repo){last.n++;last.from=e.ts}
+   else rows.push({...e,n:1,from:e.ts})}
+  return rows.slice(0,14).map(e=>`<span class="t">${esc(fmtTs(e.ts))}</span> <span class="o">[${esc(e.kind.toUpperCase())}]</span> ${esc(e.detail)}${e.repo&&!String(e.detail).includes(e.repo)?' · '+esc(e.repo):''}${e.n>1?' ×'+e.n+' (since '+esc(fmtTs(e.from))+')':''}`)}
+ const ph=DATA.phase||{};const lines=[`<span class="o">[${esc((ph.name||'sleeping').toUpperCase())}]</span> ${esc(ph.detail||'Idle')} · ${esc(fmtTs(ph.ts))}`];
+ (DATA.runs||[]).slice(0,6).forEach(r=>lines.push(`<span class="t">${esc(fmtTs(r.ts))}</span> [${esc(r.source)}] ${esc(r.summary)}`));
+ if(!(DATA.runs||[]).length)lines.push('No events yet. Manual Wake runs a real watch.');
+ return lines};
+const totals=()=>DATA.totals||{runs:(DATA.runs||[]).length,artifacts:(DATA.artifacts||[]).length,snapshots:(DATA.snapshots||[]).length,disk_bytes:0};
+const fmtBytes=b=>!b?'0 B':b<1024?b+' B':b<1048576?(b/1024).toFixed(1)+' KB':(b/1048576).toFixed(2)+' MB';
+function syncStrip(){const on=DATA.mode==='sprites-connector';
+ const set=(id,v)=>{const e=document.getElementById(id);if(e)e.textContent=v};
+ set('crumbRepo',repo()||'no repo watched yet');
+ set('stripConn',on?'GitHub connected':DATA.mode);
+ set('stripDisk',totals().artifacts+' artifacts · '+fmtBytes(totals().disk_bytes));
+ const ph=(DATA.phase||{}).name;
+ set('stripCost',ph==='sleeping'?'$0.00 while asleep':'Awake · see Fly dashboard')}
+let DATA={mode:'…',watchlist:[],runs:[],artifacts:[],snapshots:[],phase:{name:'sleeping'}};
+const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let selectedRepo=sessionStorage.spriteopsRepo||'';
+const setSelectedRepo=r=>{selectedRepo=r||'';if(r)sessionStorage.spriteopsRepo=r};
+const repo=()=>selectedRepo||(DATA.watchlist[0]&&DATA.watchlist[0].repo)||(DATA.snapshots[0]&&DATA.snapshots[0].repo)||'';
+const latestDigest=()=>(DATA.snapshots[0]&&DATA.snapshots[0].digest)||'No digest yet.';
+const latestThread=()=>{const a=DATA.artifacts.find(x=>x.kind==='digest');if(!a||!a.body)return 'Draft thread appears after a watch.';const i=a.body.indexOf('## Draft thread');return i>=0?a.body.slice(i+15).trim():a.body};
+const snapFor=r=>(DATA.snapshots||[]).find(x=>x.repo===r)||null;
+const openCount=r=>{const x=r?snapFor(r):DATA.snapshots[0];return x&&x.open_count!=null?String(x.open_count):'—'};
+const digestRepo=()=>(DATA.snapshots[0]&&DATA.snapshots[0].repo)||repo();
+const digestSource=()=>{const m=String(latestDigest()).match(/^Source: (.+)$/m);return m?m[1]:'—'};
+const fmtTs=t=>t?new Date(t*1000).toLocaleString(undefined,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZoneName:'short'}):'—';
+const phaseLabel=()=>{const n=(DATA.phase&&DATA.phase.name)||'sleeping';return (STATES[n]&&STATES[n].label)||n};
+let awakeTimer=null;
+function stayAwake(){clearTimeout(awakeTimer);if(localStorage.spriteopsSleepZero==='0')return;awakeTimer=setTimeout(()=>{setState('sleeping');fetch('/api/sleep',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).catch(()=>{})},600000)}
+
+function hackFor(){const hs=DATA.hackathons||[];return hs.find(h=>h.repo===repo())||hs[0]||null}
+function countdownTxt(deadline){if(!deadline)return 'No deadline set';
+ const ms=new Date(deadline)-Date.now();if(isNaN(ms))return esc(deadline);
+ if(ms<=0)return 'Deadline passed';
+ const d=Math.floor(ms/864e5),h=Math.floor(ms/36e5)%24,m=Math.floor(ms/6e4)%60;
+ return d+'d '+h+'h '+m+'m left'}
+function hackCard(){const h=hackFor();const linked=!!h;
+ const name=h?h.name:'Fly.io Hack-mas',deadline=h?h.deadline:'2027-01-02T09:00';
+ const demo=h?h.demo_url:'https://spriteops-cal6v.sprites.app',post=h?h.post_url:'',sub=h?h.submission_url:'';
+ const next=h?h.next_action:'';
+ const checklist=h?h.checklist:['Code link ready','Demo recorded','Description written','Public post published','Submitted'].map(label=>({label,done:false}));
+ const doneN=checklist.filter(x=>x.done).length;
+ return `<div class="card"><h3>Hackathon Follow-up</h3>
+ <div class="item"><b>${esc(name||'Hackathon')} · ${esc(repo())}</b>
+ <p class="countdown">${countdownTxt(deadline)}</p>
+ <p>Deadline ${esc(deadline?new Date(deadline).toLocaleString():'not set')} · Checklist ${doneN}/${checklist.length} done${linked?'':' · not linked yet, save below to link this repo'}</p>
+ <div class="bar"><i style="width:${checklist.length?Math.round(doneN/checklist.length*100):0}%"></i></div>
+ <div class="meta"><span>${linked?'Linked repo':'Unlinked'}</span><i>${doneN===checklist.length&&checklist.length?'Ready':'In progress'}</i></div></div>
+ ${checklist.map((x,i)=>`<label class="checkrow${x.done?' done':''}"><input type="checkbox" data-hack-check="${i}" ${x.done?'checked':''}><span>${esc(x.label)}</span></label>`).join('')}
+ <div class="kv"><span>Repo</span><b><a href="https://github.com/${esc(repo())}" target="_blank" rel="noopener">${esc(repo())}</a></b></div>
+ <div class="kv"><span>Demo</span><b>${demo?`<a href="${esc(demo)}" target="_blank" rel="noopener">Open demo</a>`:'—'}</b></div>
+ <div class="kv"><span>Public post</span><b>${post?`<a href="${esc(post)}" target="_blank" rel="noopener">Open post</a>`:'Not posted yet'}</b></div>
+ <div class="kv"><span>Submission</span><b>${sub?`<a href="${esc(sub)}" target="_blank" rel="noopener">Open submission</a>`:'Not submitted yet'}</b></div>
+ ${next?`<div class="item"><b>Next action</b><p>${esc(next)}</p></div>`:''}
+ <form class="hack-form" id="hackForm">
+  <label>Hackathon name<input id="hackName" type="text" value="${esc(name)}"></label>
+  <label>Deadline<input id="hackDeadline" type="datetime-local" value="${esc((deadline||'').slice(0,16))}"></label>
+  <label>Demo URL<input id="hackDemo" type="url" placeholder="https://…" value="${esc(demo)}"></label>
+  <label>Public post URL<input id="hackPost" type="url" placeholder="https://x.com/…" value="${esc(post)}"></label>
+  <label>Submission URL<input id="hackSub" type="url" placeholder="https://…" value="${esc(sub)}"></label>
+  <label>Next action<input id="hackNext" type="text" placeholder="Record the 60s demo" value="${esc(next)}"></label>
+  <button class="btn primary" type="submit" id="hackSave">${linked?'Save follow-up':'Link repo to hackathon'}</button>
+  <div id="hackStatus" style="font-size:13px;color:var(--mut)"></div>
+ </form></div>`}
+async function saveHack(){const h=hackFor();
+ const checklist=[...document.querySelectorAll('[data-hack-check]')].map((c,i)=>({
+   label:(h?h.checklist[i].label:['Code link ready','Demo recorded','Description written','Public post published','Submitted'][i]),done:c.checked}));
+ const body={repo:repo(),name:document.getElementById('hackName').value,
+  deadline:document.getElementById('hackDeadline').value,demo_url:document.getElementById('hackDemo').value.trim(),
+  post_url:document.getElementById('hackPost').value.trim(),submission_url:document.getElementById('hackSub').value.trim(),
+  next_action:document.getElementById('hackNext').value,checklist};
+ const st=document.getElementById('hackStatus');st.textContent='Saving…';showStatus('Hackathon follow-up — saving…','working');
+ try{const r=await fetch('/api/hackathon',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);
+  await loadState();route();setState('awake');stayAwake();showStatus('Hackathon follow-up — saved. Countdown and checklist updated.','success',{major:true})}
+ catch(e){st.textContent='Could not save: '+e.message;setState('error');showStatus('Hackathon follow-up — failed: '+e.message,'failure',{major:true})}}
+function flowCard(){const fs=DATA.flow||{};const fl=fs.flow||{steps:{},destinations:[],enabled:false};
+ const sel={};(fl.destinations||[]).forEach(d=>sel[d.id]=d.target||'');
+ const step=(k,label)=>`<label class="checkrow"><input type="checkbox" data-flow-step="${k}" ${fl.steps&&fl.steps[k]?'checked':''}><span>${label}</span></label>`;
+ const dest=(fs.destinations||[]).map(d=>`<div class="item"><label class="checkrow" style="box-shadow:none;border:0;padding:0;margin:0"><input type="checkbox" data-flow-dest="${d.id}" ${d.id in sel?'checked':''}><span><b>${esc(d.label)}</b> — ${d.id==='bip'?'saved on disk, you post it':!d.in_catalog?'not in connector catalog':d.connected?'connected'+(d.account?' · '+esc(d.account):''):'not connected'}</span></label>
+ ${d.id!=='bip'?`<input data-flow-target="${d.id}" placeholder="${esc(d.target_label)}" value="${esc(sel[d.id]||'')}" style="width:100%;margin-top:9px;padding:11px 13px;border-radius:14px;border:0;font:inherit">`:''}
+ ${!d.connected&&d.setup_url?`<div class="meta"><span>Real status: not connected</span><a href="${esc(d.setup_url)}" target="_blank" rel="noopener">Connect ${esc(d.label)}</a></div>`:''}</div>`).join('');
+ const pend=(fs.dispatches||[]).filter(d=>d.status==='pending_approval');
+ const approvals=pend.length?pend.map(d=>`<div class="item"><b>Approve send → ${esc(d.destination)}${d.target?' · '+esc(d.target):''}</b>
+  <p style="white-space:pre-wrap;max-height:150px;overflow:auto">${esc(String(d.payload||'').slice(0,700))}</p>
+  <div class="actions"><button class="btn primary" data-act="approve" data-id="${d.id}">Approve &amp; Send</button><button class="btn" data-act="reject" data-id="${d.id}">Reject</button></div></div>`).join('')
+  :'<div class="item"><b>No sends awaiting approval</b><p>Nothing external sends without your approval here.</p></div>';
+ const logs=(fs.flow_runs||[]).slice(0,5).map(r=>`<div class="kv"><span>#${r.id} ${esc(r.trigger)} · ${esc(fmtTs(r.ts))}</span><b>${esc(r.status)}</b></div><p style="font-size:12.5px;color:var(--mut)">${esc(r.detail||'')}</p>`).join('')||'<p style="font-size:13px;color:var(--mut)">No flow runs yet.</p>';
+ const dlogs=(fs.dispatches||[]).slice(0,6).map(d=>`<div class="kv"><span>${esc(d.destination)} #${d.id}</span><b>${esc(d.status)}</b></div>`).join('');
+ return `<div class="card"><h3>Connector Flow Builder</h3>
+ <p style="font-size:13px;color:var(--mut);margin-bottom:12px">GitHub change → wake → scan → repro/patch draft → digest dispatch. Repo: <b>${esc(fl.repo||repo()||'none watched')}</b></p>
+ <label class="checkrow"><input type="checkbox" id="flowEnabled" ${fl.enabled?'checked':''}><span><b>Flow enabled</b> (runs on watch/webhook)</span></label>
+ ${step('scan','Scan repo diff')}${step('repro','Run isolated repro')}${step('patch_draft','Save patch/change draft')}
+ ${step('digest','Prepare digest dispatch')}${step('only_on_change','Only dispatch when something changed')}
+ <h3 style="margin-top:18px">Destinations (connected only can send)</h3>${dest}
+ <div class="actions"><button class="btn primary" data-act="flowsave">Save Flow</button><button class="btn" data-act="flowrun">Run Flow Now</button></div>
+ <h3 style="margin-top:20px">Approvals — nothing sends without you</h3>${approvals}
+ <h3 style="margin-top:20px">Flow Logs</h3>${logs}${dlogs}</div>`}
+/* ===== Fly / System expanders (Settings, owner-only) ===== */
+let FLY=null,FLY_PERIOD='month';
+const flySec=k=>(FLY&&FLY.sections&&FLY.sections[k])||{ok:false,error:'not loaded'};
+function flyJson(x,n){try{return esc(JSON.stringify(x,null,1).slice(0,n||2600))}catch(e){return esc(String(x))}}
+function flyWell(k){const s=flySec(k);return s.ok?`<div class="well fly-well">${flyJson(s.data)}</div>`
+ :`<div class="item"><b>Unavailable</b><p>${esc(s.error||'Fly refused this section.')}</p></div>`}
+function flyKv(rows){return rows.map(r=>`<div class="kv"><span>${esc(r[0])}</span><b>${esc(r[1])}</b></div>`).join('')}
+function flyBtn(action,label,cls){return `<button class="btn ${cls||''}" data-fly="${action}">${label}</button>`}
+function flyInput(id,ph,val){return `<input id="fly-${id}" placeholder="${esc(ph)}" value="${esc(val||'')}" aria-label="${esc(ph)}">`}
+function flySection(){
+ const sp=flySec('sprite').ok?((flySec('sprite').data.data)||flySec('sprite').data):{};
+ const spend=sp.spend_limit||{};
+ const status=sp.status||(FLY?'unknown':'locked / loading');
+ return `<div class="card fly-card"><h3>Fly / System — every Sprites feature <span class="fly-lock">Owner only</span></h3>
+ <p class="fly-note">Power, usage, checkpoints, automations, services, grants, network, connectors, tokens and SSH — inside Settings, no extra page. Scoped token stays server-side; destructive actions need typed confirmation. Anything Fly or the token scope refuses shows its exact reason, never faked.</p>
+ ${flyKv([['Sprite',(FLY&&FLY.sprite)||'spriteops'],['Organization',(FLY&&FLY.org)||'crypjo-hub'],
+  ['State',status],['Spend limit',spend.amount_cents!=null?'$'+(spend.amount_cents/100).toFixed(2)+' / month':'see Usage expander'],
+  ['API','Sprites '+(FLY?FLY.api_version:'2026-12-01')]])}
+ <div class="actions">${flyBtn('refresh','Refresh Fly data','primary')}
+ <select id="fly-period" aria-label="Usage period"><option value="today">Today</option><option value="week">Week</option><option value="month" selected>Month</option></select></div>
+ <div id="flyStatus" class="fly-note" role="status">${FLY?'Loaded '+esc(new Date(FLY.fetched_at*1000).toLocaleTimeString()):'Open an expander or Refresh. Owner GitHub session required.'}</div>
+ <div id="flyResult"></div>
+ ${flyExpanders(sp)}
+ </div>`}
+function flyExpanders(sp){
+ const cps=flySec('checkpoints').ok?(Array.isArray(flySec('checkpoints').data)?flySec('checkpoints').data:(flySec('checkpoints').data.data||[])):[];
+ const autos=flySec('automations').ok?((flySec('automations').data.data)||[]):[];
+ const svcs=flySec('services').ok?(Array.isArray(flySec('services').data)?flySec('services').data:(flySec('services').data.data||[])):[];
+ const sprites=flySec('sprites').ok?((flySec('sprites').data.data)||flySec('sprites').data.sprites||[]):[];
+ const conns=flySec('connectors').ok?((flySec('connectors').data.data)||flySec('connectors').data.connections||[]):[];
+ const exp=(title,body,open)=>`<details class="fly-exp" ${open?'open':''}><summary>${title}</summary><div class="fly-body">${body}</div></details>`;
+ return `
+ ${exp('Power & keep-awake',`${flyKv([['State',sp.status||'—'],['URL',sp.url||'—'],['Labels',(sp.labels||[]).join(', ')||'—']])}
+  ${flyWell('keep_awake')}
+  <div class="actions">${flyBtn('start','Start','primary')}${flyBtn('start_cold','Cold start')}${flyBtn('stop','Stop')}
+  ${flyBtn('cold_stop','Cold stop')}${flyBtn('suspend','Suspend')}</div>
+  <div class="fly-form">${flyInput('keep-min','Keep awake minutes (max 60)','15')}
+  <div class="actions">${flyBtn('keep_awake','Keep awake')}${flyBtn('release_lease','Release lease')}</div></div>
+  <p class="fly-note">Stop/suspend end her processes; files and state persist. Starting wakes her.</p>`,true)}
+ ${exp('Usage & spend',`${flyWell('usage_sprite')}<h4>Organization, per Sprite</h4>${flyWell('usage_org')}
+  <div class="fly-form">${flyInput('spend-dollars','Spend limit $ / month','1.00')}
+  <div class="actions">${flyBtn('set_spend_limit','Set spend limit','primary')}${flyBtn('remove_spend_limit','Remove limit')}</div></div>
+  <p class="fly-note">Full-access only per Fly. At the limit she cold-stops until raised or month ends.</p>`)}
+ ${exp('Fly logs & changefeed',`<div class="actions">${flyBtn('logs','Sprite logs','primary')}${flyBtn('service_logs','http service logs')}
+  ${flyBtn('changefeed','Changefeed (this Sprite)')}${flyBtn('changefeed_all','Changefeed (all Sprites)')}</div>
+  <p class="fly-note">Bounded live reads (about 4s), then they close. Results appear above the expanders.</p>`)}
+ ${exp('Checkpoints · restore · fork',`
+  ${cps.length?cps.map(c=>`<div class="item"><b>${esc(c.id||'checkpoint')}</b><p>${esc(c.comment||'Filesystem + services, not memory.')} ${esc(c.create_time||c.created_at||'')}</p>
+   <div class="actions"><button class="btn" data-fly="checkpoint_get" data-id="${esc(c.id)}">Details</button>
+   <button class="btn" data-fly="checkpoint_fork" data-id="${esc(c.id)}">Fork</button>
+   <button class="btn danger" data-fly="checkpoint_restore" data-id="${esc(c.id)}">Restore…</button>
+   <button class="btn danger" data-fly="checkpoint_delete" data-id="${esc(c.id)}">Delete…</button></div></div>`).join('')
+   :flyWell('checkpoints')}
+  <div class="fly-form">${flyInput('cp-comment','Checkpoint comment','before risky change')}
+  ${flyInput('fork-name','Fork name (optional)','')}
+  <label class="checkrow"><input type="checkbox" id="fly-fork-eph"><span>Ephemeral disk fork</span></label>
+  <div class="actions">${flyBtn('checkpoint_create','Create checkpoint','primary')}${flyBtn('checkpoint_fork','Fork latest')}</div></div>
+  <p class="fly-note">Restore loses everything since the checkpoint and requires typing RESTORE.</p>`)}
+ ${exp('Scheduled automations · max 10',`
+  ${autos.length?autos.map(a=>`<div class="item"><b>${esc(a.name)}</b><p>${a.enabled?'Enabled':'Paused'} · ${esc((a.when||{}).expression||'')} ${esc((a.when||{}).timezone||'UTC')} · next ${esc(a.next_run_at||'—')}</p>
+   <div class="actions"><button class="btn" data-fly="automation_run" data-name="${esc(a.name)}">Run now</button>
+   <button class="btn" data-fly="${a.enabled?'automation_pause':'automation_resume'}" data-name="${esc(a.name)}">${a.enabled?'Pause':'Resume'}</button>
+   <button class="btn" data-fly="automation_get" data-name="${esc(a.name)}">Details</button>
+   <button class="btn danger" data-fly="automation_delete" data-name="${esc(a.name)}">Delete…</button></div></div>`).join('')
+   :flyWell('automations')}
+  <div class="fly-form">${flyInput('auto-name','Automation name','daily-digest')}
+  ${flyInput('auto-cron','Cron, 5 fields','0 9 * * *')}${flyInput('auto-tz','Timezone','Africa/Lagos')}
+  <select id="fly-auto-type" aria-label="Automation action"><option value="wake">Wake her</option><option value="exec">Run command</option></select>
+  ${flyInput('auto-argv','Command argv, one per line (exec only)','python3\\n-m\\nspriteops.tick')}
+  <div class="actions">${flyBtn('automation_save','Create / update automation','primary')}</div></div>`)}
+ ${exp('Services & grants',`
+  ${svcs.length?svcs.map(sv=>{const nm=sv.name||Object.keys(sv)[0]||'service';return `<div class="item"><b>${esc(nm)}</b>
+   <p>${esc(sv.description||'')} ${sv.endpoint?esc(sv.endpoint.port+'/'+(sv.endpoint.protocol||'http')):''} ${esc((sv.runtime||{}).state||sv.desired_state||'')}</p>
+   <div class="actions"><button class="btn" data-fly="service_restart" data-service="${esc(nm)}">Restart</button>
+   <button class="btn" data-fly="service_start" data-service="${esc(nm)}">Start</button>
+   <button class="btn" data-fly="service_stop" data-service="${esc(nm)}">Stop</button>
+   <button class="btn" data-fly="service_logs" data-service="${esc(nm)}">Logs</button>
+   <button class="btn" data-fly="service_get" data-service="${esc(nm)}">Details</button>
+   ${nm!=='http'?`<button class="btn danger" data-fly="service_delete" data-service="${esc(nm)}">Delete…</button>`:''}</div></div>`}).join('')
+   :flyWell('services')}
+  <div class="fly-form">${flyInput('svc-name','Service name','worker')}
+  <textarea id="fly-svc-def" rows="4" aria-label="Service definition JSON">{"description":"worker","process":{"argv":["python3","-m","spriteops.server"],"cwd":"/home/sprite/app"},"restart":"always"}</textarea>
+  <div class="actions">${flyBtn('service_register','Register / replace service','primary')}</div></div>
+  <h4>Service grants — who may call whom</h4>${flyWell('grants')}
+  <h4>What she may call (discovery)</h4>${flyWell('discovery')}
+  <h4>Grants naming her</h4>${flyWell('sprite_grants')}
+  <div class="fly-form"><textarea id="fly-grant-def" rows="4" aria-label="Grant definition JSON">{"service_name":"http","source_labels":["app:spriteops"],"target_labels":["app:spriteops"]}</textarea>
+  ${flyInput('grant-service','Grant service','http')}${flyInput('grant-id','Grant id (update/delete)','')}
+  <div class="actions">${flyBtn('grant_create','Create grant','primary')}${flyBtn('grant_update','Replace grant')}
+  ${flyBtn('grant_get','Get grant')}<button class="btn danger" data-fly="grant_delete">Delete grant…</button></div></div>`)}
+ ${exp('All Sprites',`
+  ${sprites.length?sprites.map(x=>`<div class="item"><b>${esc(x.name)}${x.name===((FLY||{}).sprite)?' · current':''}</b>
+   <p>${esc(x.status||'')} · ${esc(x.url||'')} · labels ${esc((x.labels||[]).join(', ')||'none')}</p>
+   ${x.name!==((FLY||{}).sprite)?`<div class="actions"><button class="btn danger" data-fly="sprite_delete" data-sprite="${esc(x.name)}">Delete Sprite…</button></div>`:''}</div>`).join('')
+   :flyWell('sprites')}
+  <div class="fly-form">${flyInput('new-sprite','New Sprite name','')}
+  ${flyInput('labels','Labels for her, comma separated','app:spriteops')}
+  <div class="actions">${flyBtn('sprite_create','Create Sprite','primary')}${flyBtn('sprite_labels','Set her labels')}</div>
+  <textarea id="fly-sprite-def" rows="3" aria-label="Sprite update JSON">{"url_settings":{"auth":"public"}}</textarea>
+  <div class="actions">${flyBtn('sprite_update','Update her config')}</div></div>
+  <p class="fly-note">Deleting another Sprite requires typing its exact name. Deleting this Sprite from inside itself is refused.</p>`)}
+ ${exp('Network policy & egress audit',`${flyWell('network')}
+  <div class="fly-form"><textarea id="fly-net-rules" rows="4" aria-label="Network rules JSON">[{"domain":"api.github.com","action":"allow"}]</textarea>
+  <div class="actions"><button class="btn danger" data-fly="network_replace">Replace rules…</button>
+  <button class="btn danger" data-fly="network_remove">Remove policy…</button>
+  ${flyBtn('network_audit','Export audit (24h)')}</div></div>
+  <p class="fly-note">First rules / removing all rules cold-restarts her. REPLACE / REMOVE typed confirmation required.</p>`)}
+ ${exp('Connectors · custom · MCP · private',`
+  ${conns.length?conns.map(c=>`<div class="item"><b>${esc(c.name||c.provider||c.id)}</b><p>${esc(c.provider||'')} · ${esc(c.status||c.state||'connected')}</p>
+   <div class="actions"><button class="btn" data-fly="connector_get" data-id="${esc(c.id)}">Details</button>
+   <button class="btn" data-fly="connector_usage" data-id="${esc(c.id)}">Usage</button>
+   <button class="btn" data-fly="connector_balance" data-id="${esc(c.id)}">Balance</button>
+   <button class="btn" data-fly="connector_reauthorize" data-id="${esc(c.id)}">Reauthorize</button>
+   <button class="btn danger" data-fly="connector_delete" data-id="${esc(c.id)}">Delete…</button></div></div>`).join('')
+   :flyWell('connectors')}
+  <div class="fly-form">${flyInput('conn-id','Connector id (policy/update)','')}
+  <textarea id="fly-conn-def" rows="5" aria-label="Connector definition JSON">{"name":"acme-api","base_api_url":"https://api.example.com","auth_method":"header","access_token":"","access_policy":{"name_prefix":"spriteops"}}</textarea>
+  <textarea id="fly-conn-policy" rows="3" aria-label="Access policy JSON">{"name_prefix":"spriteops"}</textarea>
+  ${flyInput('conn-provider','OAuth provider','github')}
+  <div class="actions">${flyBtn('connector_custom_create','Custom API','primary')}${flyBtn('connector_custom_test','Test custom')}
+  ${flyBtn('connector_custom_update','Update custom')}${flyBtn('connector_api_key','API-key connector')}
+  ${flyBtn('connector_provision','Provision managed')}${flyBtn('connector_mcp_authorize','Custom MCP OAuth')}
+  ${flyBtn('connector_oauth_authorize','OAuth authorize')}${flyBtn('connector_fly_private','Fly private network')}
+  ${flyBtn('connector_fly_replace_token','Replace Fly token')}${flyBtn('connector_policy','Set access policy')}</div></div>
+  <p class="fly-note">Secrets in the definition go straight to Fly encrypted storage, never shown back. Clear the box after sending.</p>`)}
+ ${exp('Tokens & SSH keys',`<h4>Presenting token (scopes)</h4>${flyWell('token_self')}
+  <h4>Organization tokens</h4>${flyWell('tokens')}
+  <div class="fly-form">${flyInput('tok-hours','Child token TTL hours','24')}
+  <textarea id="fly-tok-sprites" rows="3" aria-label="Token sprite actions JSON">{"spriteops":["read","exec","checkpoint","start","stop","services","automations"]}</textarea>
+  ${flyInput('tok-id','Token id to revoke','')}
+  <div class="actions">${flyBtn('token_mint','Mint scoped token…','primary')}${flyBtn('token_attenuate','Narrow copy…')}
+  <button class="btn danger" data-fly="token_revoke">Revoke token…</button></div></div>
+  <h4>SSH keys</h4>${flyWell('ssh_keys')}
+  <div class="fly-form">${flyInput('ssh-fp','SSH key fingerprint to revoke','')}
+  <div class="actions"><button class="btn danger" data-fly="ssh_revoke">Revoke SSH key…</button></div></div>
+  <p class="fly-note">Minted values show once above, never stored in the page or logs.</p>`)}
+ ${exp('Exec sessions & organization',`<h4>Open exec sessions</h4>${flyWell('exec_sessions')}
+  <div class="fly-form">${flyInput('exec-session','Session id to signal','')}
+  <div class="actions"><button class="btn danger" data-fly="exec_kill">Signal session</button></div></div>
+  <h4>Organization settings</h4>${flyWell('org_settings')}`)}
+ ${exp('Honestly unavailable',`<p class="fly-note">Anything Fly's API or the configured token scope refuses stays visible in its expander with the exact reason, never faked. Full-access-only actions (spend limit, keep-awake, changefeed) stay locked on a narrower token. Deleting this Sprite from inside itself is refused by design.</p>`)}
+ `}
+async function loadFly(){
+ const box=document.getElementById('flyBox');if(!box)return;
+ const st=document.getElementById('flyStatus');if(st)st.textContent='Loading Fly data…';
+ try{const r=await fetch('/api/fly?period='+encodeURIComponent(FLY_PERIOD));const d=await r.json();
+  if(!r.ok)throw new Error(d.error||r.status);
+  FLY=d;box.innerHTML=flySection();bindFly(box);
+  const per=document.getElementById('fly-period');if(per)per.value=FLY_PERIOD;
+ }catch(e){if(st)st.textContent=e.message;showStatus('Fly / System — '+e.message,'failure')}}
+function flyParams(action,el){
+ const v=id=>{const e=document.getElementById('fly-'+id);return e?e.value.trim():''};
+ const p={};
+ if(el.dataset.id)p.id=el.dataset.id;
+ if(el.dataset.name)p.name=el.dataset.name;
+ if(el.dataset.service)p.service=el.dataset.service;
+ if(el.dataset.sprite)p.sprite=el.dataset.sprite;
+ const map={
+  keep_awake:()=>({minutes:+v('keep-min')||15}),
+  set_spend_limit:()=>({dollars:+v('spend-dollars')}),
+  checkpoint_create:()=>({comment:v('cp-comment')}),
+  checkpoint_fork:()=>({id:el.dataset.id||'',name:v('fork-name'),
+    ephemeral:document.getElementById('fly-fork-eph')?.checked||false}),
+  automation_save:()=>({name:v('auto-name'),cron:v('auto-cron'),timezone:v('auto-tz'),
+    action_type:document.getElementById('fly-auto-type').value,
+    argv:v('auto-argv').split(/\\n|,/).map(x=>x.trim()).filter(Boolean),enabled:true}),
+  service_register:()=>({service:v('svc-name'),definition:v('svc-def')}),
+  grant_create:()=>({definition:v('grant-def')}),
+  grant_update:()=>({service:v('grant-service'),id:v('grant-id'),definition:v('grant-def')}),
+  grant_get:()=>({service:v('grant-service'),id:v('grant-id')}),
+  grant_delete:()=>({service:v('grant-service'),id:v('grant-id')}),
+  sprite_create:()=>({name:v('new-sprite'),start:true}),
+  sprite_labels:()=>({labels:v('labels').split(',').map(x=>x.trim()).filter(Boolean)}),
+  sprite_update:()=>({definition:v('sprite-def')}),
+  network_replace:()=>({rules:v('net-rules')}),
+  connector_custom_create:()=>({definition:v('conn-def')}),
+  connector_custom_test:()=>({definition:v('conn-def')}),
+  connector_custom_update:()=>({id:v('conn-id'),definition:v('conn-def')}),
+  connector_api_key:()=>({definition:v('conn-def')}),
+  connector_provision:()=>({definition:v('conn-def')}),
+  connector_mcp_authorize:()=>({definition:v('conn-def')}),
+  connector_oauth_authorize:()=>({provider:v('conn-provider'),definition:v('conn-def')}),
+  connector_fly_private:()=>({definition:v('conn-def')}),
+  connector_fly_replace_token:()=>({id:v('conn-id'),definition:v('conn-def')}),
+  connector_policy:()=>({id:v('conn-id'),access_policy:v('conn-policy')}),
+  token_mint:()=>({ttl_hours:+v('tok-hours')||24,sprites:v('tok-sprites')}),
+  token_attenuate:()=>({ttl_hours:+v('tok-hours')||24,sprites:v('tok-sprites')}),
+  token_revoke:()=>({id:v('tok-id')}),
+  ssh_revoke:()=>({fingerprint:v('ssh-fp')}),
+  exec_kill:()=>({session_id:v('exec-session')}),
+ };
+ return {...p,...(map[action]?map[action]():{})}}
+const FLY_CONFIRM={checkpoint_restore:'RESTORE',checkpoint_delete:'DELETE',automation_delete:'DELETE',
+ service_delete:'DELETE',network_replace:'REPLACE',network_remove:'REMOVE',connector_delete:'DELETE',
+ grant_delete:'DELETE',token_revoke:'REVOKE',ssh_revoke:'REVOKE'};
+async function flyAction(action,el){
+ if(action==='refresh'){const per=document.getElementById('fly-period');if(per)FLY_PERIOD=per.value;return loadFly()}
+ const params=flyParams(action,el);
+ let expected=FLY_CONFIRM[action];
+ if(action==='sprite_delete')expected=params.sprite;
+ if(expected){
+  const typed=prompt(action.replace(/_/g,' ')+' is destructive. Type '+expected+' exactly to confirm.');
+  if(typed!==expected){showStatus('Fly action cancelled — confirmation did not match.','failure');return}
+  params.confirm=typed}
+ const out=document.getElementById('flyResult');const st=document.getElementById('flyStatus');
+ if(st)st.textContent='Working: '+action.replace(/_/g,' ')+'…';
+ showStatus('Fly '+action.replace(/_/g,' ')+' — working…','working');
+ el.disabled=true;
+ try{const r=await fetch('/api/fly/action',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({action,params})});const d=await r.json();
+  if(!r.ok)throw new Error(d.error||r.status);
+  const res=d.result||{};
+  if(out)out.innerHTML=res.show_once
+   ?`<div class="item"><b>Token — copy now, shown once</b><p style="word-break:break-all">${esc(res.show_once)}</p><p>${esc(res.note||'')}</p></div>`
+   :`<div class="well fly-well">${flyJson(res,4200)}</div>`;
+  if(st)st.textContent='Done: '+action.replace(/_/g,' ');
+  showStatus('Fly '+action.replace(/_/g,' ')+' — success.','success',{major:true});
+  setState('awake');stayAwake();
+  if(!['logs','service_logs','changefeed','changefeed_all','network_audit'].includes(action))loadFly();
+ }catch(e){if(st)st.textContent=e.message;setState('error');
+  showStatus('Fly '+action.replace(/_/g,' ')+' — failed: '+e.message,'failure',{major:true})}
+ finally{el.disabled=false}}
+function bindFly(root){
+ root.querySelectorAll('[data-fly]').forEach(el=>el.onclick=()=>flyAction(el.dataset.fly,el));
+ const per=document.getElementById('fly-period');
+ if(per)per.onchange=()=>{FLY_PERIOD=per.value;loadFly()}}
+
+function VIEWS(){return {
+/* Each info card lives on ONE page only:
+   Overview=Metrics/Logs/Automations/Connectors&State · Watchlist=Repos/Snapshot/Triggers
+   Runs=History/Sandbox/Phases · Digest=Digest/Thread/Details · Artifacts=List/Storage/Preview
+   Connectors=Your GitHub/Policy/Catalog · Settings=Guardrails/Today/Privacy */
+overview:{state:'sleeping',title:'SpriteOps — The Autonomous DevOps & Build Agent on Fly Sprites',sub:'Autonomous personal AI agent running on Fly Sprites · Sleeping to Zero · Persistent Disk State',html:`<div class="grid">
+<div class="col">${metrics([['Status:',phaseLabel()+' · '+esc((DATA.phase||{}).detail||'')],['Runs:',String(totals().runs)],['Artifacts:',String(totals().artifacts)],['Disk:',fmtBytes(totals().disk_bytes)+' on Sprite disk'],['Connector:',DATA.mode+(DATA._stale?' · stale, refresh failed':'')],['Last run:',DATA.runs[0]?fmtTs(DATA.runs[0].ts):'never']])}${logs(realLogs())}</div>
+<div class="col">${automations('Active Automations & Dispatches',[
+ ['Watch: '+esc(repo()||'no repo yet'),'Issues and pull requests diffed against the last snapshot on disk. '+(snapFor(repo())?openCount(repo())+' open in its latest snapshot ('+fmtTs(snapFor(repo()).ts)+').':'No snapshot for this repo yet.'), DATA.runs[0]?fmtTs(DATA.runs[0].ts):'No run yet',0,DATA.runs[0]?'Last run':'Idle'],
+ ['Digest & Draft Thread',DATA.artifacts.find(a=>a.kind==='digest')?'Latest digest saved '+fmtTs(DATA.artifacts.find(a=>a.kind==='digest').ts)+', awaiting your approval to post.':'No digest yet. Run a watch first.','Artifacts',0,DATA.artifacts.find(a=>a.kind==='digest')?'Saved':'None yet'],
+ ['Connector Flow',((DATA.flow||{}).flow||{}).enabled?'Enabled: change → scan/repro/draft → dispatch after your approval.':'Not enabled. Build it on Connectors.','Page 6',0,((DATA.flow||{}).flow||{}).enabled?'Enabled':'Off']],
+ `<button class="btn primary" data-act="wake">Manual Wake</button>`)}</div>
+<div class="col">${connectors(`<div class="kv"><span>Wakes</span><b>Manual / webhook / voice</b></div><div class="kv"><span>Runs</span><b>${totals().runs}</b></div><div class="kv"><span>Usage / cap</span><b>Fly dashboard</b></div>`)}</div>
+</div>`},
+watchlist:{state:'searching',title:'Watchlist — She knows what changed',sub:'Every wake diffs issues & PRs against the snapshot on her disk',html:`<div class="grid">
+<div class="col"><div class="card"><h3>Watched Repos</h3><div class="search">⌕ <input id="repoSearch" placeholder="Search your repos…" aria-label="Search repos" style="background:none;border:0;outline:0;font:inherit;width:70%"></div>
+<select id="repoSelect" aria-label="Your GitHub repos" style="width:100%;margin:12px 0;padding:12px;border-radius:14px;border:0;background:var(--well,#fcfcfc);font:inherit"><option>Loading your repos…</option></select>
+<input id="repoInput" value="${esc(repo())}" aria-label="Repo owner/name" style="width:100%;padding:12px;border-radius:14px;border:0;background:var(--well,#fcfcfc);font:inherit">
+<div class="actions"><button class="btn primary" data-act="scan">Scan Now</button><button class="btn" data-act="add">Add Repo</button></div></div></div>
+<div class="col"><div class="card"><h3>Snapshot Diff</h3>
+<div class="item"><b>${esc(repo())}</b><p>${snapFor(repo())?openCount(repo())+' open in its latest snapshot.':'No snapshot for this repo yet.'} New, changed, closed and gone items diffed every run against the snapshot on disk.</p><div class="meta"><span>${snapFor(repo())?'Snapshot saved':'No snapshot yet'}</span><i>Watching</i></div></div>
+<div class="kv"><span>Watching</span><b>${DATA.watchlist.length} repo(s)</b></div>
+<div class="kv"><span>Last snapshot (this repo)</span><b>${snapFor(repo())?esc(fmtTs(snapFor(repo()).ts)):'—'}</b></div><div class="kv"><span>Snapshots total</span><b>${totals().snapshots}</b></div></div></div>
+<div class="col"><div class="card"><h3>Wake Triggers</h3>
+<div class="item"><b>Manual</b><p>Scan Now wakes her immediately for the selected repo.</p><div class="meta"><span>This page</span><i>Ready</i></div></div>
+<div class="item"><b>Webhook</b><p>Endpoint ready. Register it in the repo's GitHub webhook settings to wake her on pushes/issues.</p><div class="meta"><span>/api/webhook</span><i>Endpoint ready</i></div></div>
+<div class="item"><b>Schedule</b><p>Tick endpoint re-checks every watched repo. No Sprite automation schedule is set yet.</p><div class="meta"><span>/api/tick</span><i>Not scheduled</i></div></div></div></div>
+</div>`},
+runs:{state:'repro',title:'Runs — Every wake, accounted for',sub:'Wake, search, reproduce, write, sleep · each phase logged',html:`<div class="grid">
+<div class="col">${automations('Run History · latest '+Math.min(6,totals().runs)+' of '+totals().runs,
+ (DATA.runs.length?DATA.runs.slice(0,6).map(r=>[esc(r.summary),esc(fmtTs(r.ts)),esc(r.source),0,/FAILED|exit [^0]/.test(r.summary)?'Failed':'Done'])
+  :[['No runs yet','Manual Wake on Overview runs a real watch.','Idle',0,'Ready']]),
+ `<button class="btn primary" data-act="run">Run Watch</button>`)}</div>
+<div class="col"><div class="card"><h3>Reproduction Sandbox</h3>
+<div class="kv"><span>Isolation</span><b>Scrubbed env</b></div>
+<div class="kv"><span>Timeout</span><b>Hard limit</b></div>
+<div class="kv"><span>Patch drafts</span><b>Review first, never auto-applied</b></div>
+<div class="actions"><button class="btn" data-act="repro">Run Repro</button></div></div></div>
+<div class="col"><div class="card"><h3>Wake Phases</h3>
+<div class="item"><b>Wake → Search</b><p>Sprite resumes on HTTP, repo checked via ${esc(DATA.mode)}.</p><div class="meta"><span>Phase</span><i>${esc(phaseLabel())}</i></div></div>
+<div class="item"><b>Reproduce → Write</b><p>Isolated repro, then digest and draft thread saved.</p><div class="meta"><span>Artifacts</span><i>${totals().artifacts} saved</i></div></div>
+<div class="item"><b>Sleep</b><p>Back to zero after the awake window, state on disk.</p><div class="meta"><span>Idle cost</span><i>Zero</i></div></div></div></div>
+</div>`},
+digest:{state:'writing',title:'Digest — Written while you slept',sub:'Clean daily digest + draft thread, saved as artifacts',html:`<div class="grid">
+<div class="col"><div class="card"><h3>Latest Digest</h3><div class="well">${esc(latestDigest())}</div>
+<div class="actions"><button class="btn primary" data-act="write">Regenerate</button></div></div></div>
+<div class="col"><div class="card"><h3>Draft Thread</h3>
+<div class="item"><p style="white-space:pre-wrap">${esc(latestThread())}</p></div>
+<div class="actions"><button class="btn" data-act="copy">Copy Thread</button></div></div></div>
+<div class="col"><div class="card"><h3>Digest Details</h3>
+<div class="kv"><span>Repo</span><b>${esc(digestRepo())}</b></div>
+<div class="kv"><span>Source</span><b>${esc(digestSource())}</b></div>
+<div class="kv"><span>Snapshot</span><b>${DATA.snapshots[0]?esc(fmtTs(DATA.snapshots[0].ts)):'—'}</b></div>
+<div class="kv"><span>Open items</span><b>${openCount(digestRepo())}</b></div>
+<div class="kv"><span>Approval</span><b>Yours first, never auto-posted</b></div></div></div>
+</div>`},
+artifacts:{state:'done',title:'Artifacts — Kept on her disk',sub:'Digests, diffs, snapshots and patch drafts persist across sleep',html:`<div class="grid">
+<div class="col">${automations('Saved Artifacts · latest '+Math.min(6,totals().artifacts)+' of '+totals().artifacts,
+ (DATA.artifacts.length?DATA.artifacts.slice(0,6).map(a=>[esc(a.path.split('/').pop()),esc(a.kind)+' · '+esc(a.title),fmtTs(a.ts),0,'Saved'])
+  :[['None yet','Artifacts appear after the first watch.','Disk',0,'Ready']]),
+ `<button class="btn primary" data-act="open">Open Latest</button>`)}</div>
+<div class="col"><div class="card"><h3>Latest Artifact</h3>
+<div class="well">${esc(DATA.artifacts[0]?String(DATA.artifacts[0].body||'').slice(0,900):'Nothing saved yet.')}</div></div></div>
+<div class="col"><div class="card"><h3>Storage</h3>
+<div class="kv"><span>Artifacts</span><b>${totals().artifacts} on disk · ${fmtBytes(totals().disk_bytes)}</b></div>
+<div class="kv"><span>Snapshots</span><b>${totals().snapshots} saved on disk</b></div>
+<div class="kv"><span>Credentials</span><b>Owner connector off-Sprite · your token encrypted</b></div>
+<div class="kv"><span>Usage</span><b>See Fly dashboard</b></div></div></div>
+</div>`},
+connectors:{state:'done',title:'Connectors — Keys never touch the Sprite',sub:'Your GitHub, your session · org connector stays owner-only',html:`<div class="grid">
+<div class="col"><div class="card"><h3>Your GitHub</h3>
+<p style="font-size:13.5px;color:var(--mut)">Connect your own GitHub account. Your repos load from your session only, never the owner's connector.</p>
+<div class="actions"><button class="btn primary" id="connectBtn" data-act="connect" style="display:${window._me&&window._me.user?'none':''}">Connect GitHub</button><button class="btn" id="disconnectBtn" data-act="disconnect" style="display:${window._me&&window._me.user?'':'none'}">Disconnect</button></div>
+<div id="meStatus" style="margin-top:12px;font-size:13.5px">${window._me?(window._me.user?'Connected as '+esc(window._me.user)+' · your repos, your session':'Not connected. Connect GitHub for your own repos.'):'Checking GitHub session…'}</div></div></div>
+<div class="col"><div class="card"><h3>Connector Policy</h3>
+<div class="item"><b>Owner connector</b><p>GitHub via Fly gateway, credential held off-Sprite, mode ${esc(DATA.mode)}.</p><div class="meta"><span>Policy spriteops</span><i>Scoped</i></div></div>
+<div class="item"><b>Access policy</b><p>Name prefix spriteops. Every other Sprite is denied by default.</p><div class="meta"><span>Default</span><i>Deny</i></div></div>
+<div class="actions"><button class="btn" data-act="test">Test Connector</button></div></div>${flowCard()}</div>
+<div class="col"><div class="card"><h3>Connector Catalog</h3>
+<div class="search">⌕ <input id="connSearch" placeholder="Search connectors…" aria-label="Search connectors" style="background:none;border:0;outline:0;font:inherit;width:80%"></div>
+<div id="connCatalog" style="max-height:420px;overflow:auto;margin-top:10px">Loading catalog…</div></div></div>
+</div>`},
+settings:{state:'sleeping',title:'Settings — Quiet by default',sub:'Sleep to zero · Fly / System controls · Sweater when December demands',html:`<div class="grid">
+<div class="col"><div class="card"><h3>Guardrails</h3>
+<div class="kv"><span>Usage / spend cap</span><b>Fly dashboard (not readable in-Sprite)</b></div>
+<div class="kv"><span>Artifacts saved</span><b>${totals().artifacts}</b></div>
+<div class="kv"><span>Runs logged</span><b>${totals().runs}</b></div>
+<div class="kv"><span>Events logged</span><b>${totals().events||0}${DATA.events_since?' since '+esc(fmtTs(DATA.events_since)):''}</b></div>
+<div class="togglerow"><span>Sleep to zero after 10 min awake</span><button class="switch on" id="sleepZeroSwitch" data-act="sleepzero" aria-label="Sleep to zero"></button></div>
+<div class="actions"><button class="btn primary" data-act="sleepnow">Sleep Now</button></div>
+</div></div>
+<div class="col">${hackCard()}</div>
+<div class="col"><div class="card"><h3>Session &amp; Privacy</h3>
+<div class="kv"><span>GitHub session</span><b>Yours only, 30-day cap</b></div>
+<div class="kv"><span>Token storage</span><b>Encrypted on disk</b></div>
+<div class="kv"><span>Owner connector</span><b>Never shared</b></div>
+<div class="kv"><span>Voice</span><b>Toggle in Talk panel</b></div></div></div>
+</div>`}
+}}
+const app=document.getElementById('app');
+function setState(name){
+ document.body.dataset.state=name;const st=STATES[name];
+ document.getElementById('navState').textContent=st.label;
+ document.getElementById('stripState').textContent=st.strip;
+ document.getElementById('stripImg').src=st.img;
+ const cm=document.getElementById('chatMascotImg');if(cm)cm.src=st.img;
+ if(document.body.classList.contains('chat-max'))syncChatStatus();
+ const vid=document.getElementById('mascotVid');
+ if(st.seg){segStart=st.seg[0];segEnd=st.seg[1];segLoop=!!st.loop;vid.currentTime=segStart;vid.play().catch(()=>{})}
+ else{vid.pause();segEnd=null}
+ vid.ontimeupdate=()=>{if(segEnd&&vid.currentTime>=segEnd){if(segLoop)vid.currentTime=segStart;else{vid.pause();segEnd=null}}};
+}
+function seq(steps){timers.forEach(clearTimeout);timers=[];steps.forEach(([n,t])=>timers.push(setTimeout(()=>setState(n),t)))}
+async function loadState(){try{const r=await fetch('/api/state');if(!r.ok)throw new Error(r.status);DATA=await r.json();DATA._stale=false}catch(e){DATA._stale=true}}
+async function pollPhase(stop){while(!stop.done){try{const ph=await (await fetch('/api/phase')).json();if(STATES[ph.name])setState(ph.name)}catch(e){}await new Promise(r=>setTimeout(r,450))}}
+async function backend(path,body,label){const stop={done:false};clearTimeout(awakeTimer);setState('waking');pollPhase(stop);
+ showStatus((label||'Working')+' — waking her up…','working');
+ document.querySelectorAll('[data-act]').forEach(b=>b.disabled=true);
+ try{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});const d=await r.json();stop.done=true;
+  if(!r.ok)throw new Error(d.error||r.status);await loadState();route();setState('done');
+  showStatus((label||'Done')+' — success. '+(d.repo?d.repo+' checked. ':'')+(d.diff?Object.values(d.diff).reduce((a,x)=>a+x.length,0)+' change(s), artifact saved.':''),'success',{major:true});
+  setTimeout(()=>{if(document.body.dataset.state==='done')setState('awake')},4000);stayAwake();return d}
+ catch(e){stop.done=true;setState('error');showStatus((label||'Action')+' — failed: '+e.message,'failure',{major:true});throw e}
+ finally{document.querySelectorAll('[data-act]').forEach(b=>b.disabled=false)}}
+function bindActs(root){root.querySelectorAll('[data-act]').forEach(el=>el.onclick=async()=>{
+ const act=el.dataset.act;const label=(el.textContent||act).trim()||act;
+ if(!['wake','run','scan','write','repro'].includes(act))showStatus(label+' — working…','working');
+ if(act==='sweater'){document.body.classList.toggle('sweater-on');localStorage.spriteopsSweater=document.body.classList.contains('sweater-on')?'1':'';syncSweater();showStatus('Sweater Mode '+(document.body.classList.contains('sweater-on')?'on — peak knit':'off — clean design')+'.','success')}
+ else if(act==='sleepzero'){const on=localStorage.spriteopsSleepZero==='0';localStorage.spriteopsSleepZero=on?'1':'0';el.classList.toggle('on',on);if(on)stayAwake();else clearTimeout(awakeTimer);showStatus('Sleep to zero '+(on?'on — she sleeps after 10 min awake':'off — she stays awake')+'.','success')}
+ else if(act==='sleepnow'){goSleepNow();return;clearTimeout(awakeTimer);try{await fetch('/api/sleep',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});await loadState();route();setState('sleeping');showStatus('Sleep Now — success. She is sleeping, idle cost zero.','success')}catch(e){setState('error');showStatus('Sleep Now — failed: '+e.message,'failure')}}
+ else if(act==='copy'){try{await navigator.clipboard.writeText(latestThread());el.textContent='Copied ✓';setState('awake');stayAwake();showStatus('Copy Thread — success. Draft thread is on your clipboard.','success')}catch(e){setState('error');showStatus('Copy Thread — failed. Clipboard blocked by browser.','failure')}}
+ else if(act==='open'){showStatus('Open Latest — showing latest digest.','success');goTo('digest')}
+ else if(act==='add'){const inp=document.getElementById('repoInput');const r=(inp&&inp.value||'').trim();setSelectedRepo(r);if(!/^[\w.-]+\/[\w.-]+$/.test(r)){el.textContent='Use owner/name';setState('error');showStatus('Add Repo — failed. Use owner/name, like CrypJoHub/aegis-stream.','failure');return}setState('searching');try{const res=await fetch('/api/watchlist',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({repo:r})});if(!res.ok)throw new Error('server rejected it');await loadState();route();setState('awake');stayAwake();showStatus('Add Repo — success. '+r+' is now watched.','success',{major:true})}catch(e){setState('error');showStatus('Add Repo — failed: '+e.message,'failure',{major:true})}}
+ else if(act==='test'){setState('searching');try{const h=await (await fetch('/health')).json();DATA.mode=h.mode;await loadState();route();setState(h.mode==='sprites-connector'?'awake':'error');stayAwake();showStatus('Test Connector — '+(h.mode==='sprites-connector'?'success. GitHub connector live.':'result: mode is '+h.mode+'.'),h.mode==='sprites-connector'?'success':'failure')}catch(e){setState('error');showStatus('Test Connector — failed: '+e.message,'failure')}}
+ else if(act==='connect'){showStatus('Connect GitHub — taking you to GitHub sign-in…','working');setTimeout(()=>{location.href='/auth/github'},450)}
+ else if(act==='disconnect'){try{const d=await (await fetch('/api/disconnect',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})).json();window._me={user:null,oauth_configured:true};await loadConnectors();setState('awake');showStatus('Disconnect — '+(d.disconnected?'success. Your token is deleted.':'you were not connected.'),'success',{major:true})}catch(e){setState('error');showStatus('Disconnect — failed: '+e.message,'failure',{major:true})}}
+ else if(act==='flowsave'){const steps={};document.querySelectorAll('[data-flow-step]').forEach(c=>steps[c.dataset.flowStep]=c.checked);
+  const destinations=[...document.querySelectorAll('[data-flow-dest]:checked')].map(c=>({id:c.dataset.flowDest,
+   target:(document.querySelector(`[data-flow-target="${c.dataset.flowDest}"]`)||{}).value||''}));
+  try{const r=await fetch('/api/flow',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({repo:repo(),enabled:document.getElementById('flowEnabled').checked,steps,destinations})});
+   const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);
+   await loadState();route();setState('awake');stayAwake();
+   showStatus('Flow saved — '+(d.flow.enabled?'enabled':'disabled')+', '+destinations.length+' destination(s). Sends still need approval.','success',{major:true})}
+  catch(e){setState('error');showStatus('Save Flow — failed: '+e.message,'failure',{major:true})}}
+ else if(act==='flowrun'){await backend('/api/flow/run',{repo:repo()},'Run Flow').catch(()=>{})}
+ else if(act==='approve'||act==='reject'){const id=+el.dataset.id;
+  try{const d=await (await fetch('/api/dispatch/decide',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({id,approve:act==='approve'})})).json();
+   await loadState();route();
+   showStatus('Dispatch #'+id+' — '+d.status+(d.result?': '+String(d.result).slice(0,140):''),
+    d.status==='failed'?'failure':'success',{major:true});setState(d.status==='failed'?'error':'awake');stayAwake()}
+  catch(e){setState('error');showStatus('Dispatch — failed: '+e.message,'failure',{major:true})}}
+ else if(act==='repro')await backend('/api/repro',{name:'smoke',script:"print('spriteops repro ok')"},'Run Repro').catch(()=>{});
+ else if(['wake','run','scan','write'].includes(act)){const inp=document.getElementById('repoInput');const target=(inp&&inp.value.trim())||repo();setSelectedRepo(target);await backend('/api/watch',{repo:target,source:'manual'},label).catch(()=>{})}
+})}
+function syncSweater(){const on=document.body.classList.contains('sweater-on');
+ const s=document.getElementById('sweaterSwitch');if(s)s.classList.toggle('on',on)}
+let statusTimer=null,reportSeq=0;
+
+/* --- voice engine: closest Muse-like female voice the browser offers --- */
+const VOICE_RATE=.88,VOICE_PITCH=1.02; // calm pace, natural pitch (was .96-.98 / 1.08)
+const FEMALE_VOICES=['aria','jenny','ava','emma','samantha','zira','serena','karen','moira','fiona','tessa','veena','neerja','heera','catherine','susan','hazel','libby','sonia','natasha','clara','michelle','ana','sara','joanna','salli','kendra','kimberly','amy','nicole','ruth','stephanie','allison','victoria','kate','evelyn','google uk english female','google us english'];
+const MALE_VOICES=['david','mark','george','ryan','guy','christopher','eric','brian','daniel','james','thomas','arthur','russell','gordon','fred','bruce','albert','junior','ralph','lee','oliver','liam','noah','william','henry','aaron','adam','andrew','anthony','brandon','charles','derek','edward','frank','gary','harry','ian','jack','kevin','luke','matthew','nathan','patrick','paul','peter','richard','robert','samuel','steven','timothy','victor','walter','microsoft david','microsoft mark','google uk english male'];
+function voiceScore(v){
+ const name=(v.name||'').toLowerCase(),lang=(v.lang||'').toLowerCase().replace('_','-');
+ if(!lang.startsWith('en'))return -1000;
+ let sc=0;
+ if(lang==='en-us')sc+=30;else if(lang==='en-gb')sc+=26;else if(lang==='en-au'||lang==='en-ca')sc+=18;else sc+=10;
+ if(/neural|natural|premium|enhanced|online/.test(name))sc+=60; // neural voices sound human, not generic
+ if(/wavenet|studio|journey/.test(name))sc+=55;
+ if(FEMALE_VOICES.some(f=>name.includes(f)))sc+=50;
+ if(/\bfemale\b/.test(name))sc+=40;
+ if(MALE_VOICES.some(m=>name.includes(m)))sc-=80;
+ if(/\bmale\b/.test(name))sc-=60;
+ if(v.default)sc+=2;
+ return sc}
+let cachedVoice=null,cachedVoiceName='';
+function pickVoice(){
+ if(!('speechSynthesis' in window))return null;
+ const vs=speechSynthesis.getVoices();if(!vs.length)return cachedVoice;
+ const best=[...vs].sort((a,b)=>voiceScore(b)-voiceScore(a))[0];
+ cachedVoice=voiceScore(best)>-1000?best:null;
+ cachedVoiceName=cachedVoice?cachedVoice.name:'';
+ return cachedVoice}
+if('speechSynthesis' in window){pickVoice();
+ speechSynthesis.onvoiceschanged=()=>pickVoice()}
+/* Split into sentence chunks so she breathes between thoughts instead of
+   rushing one long utterance. Word offsets keep lip/text reveal in sync. */
+function speechChunks(text){
+ const parts=text.match(/[^.!?…]+[.!?…]+["')\]]*\s*|[^.!?…]+$/g)||[text];
+ const chunks=[];let wordOffset=0;
+ for(const part of parts){const t=part.trim();if(!t)continue;
+  const words=(t.match(/\S+/g)||[]).length;
+  chunks.push({text:t,wordOffset,words});wordOffset+=words}
+ return chunks.length?chunks:[{text,wordOffset:0,words:(text.match(/\S+/g)||[]).length}]}
+/* Speak with ranked voice + pauses. onWord(n)=words spoken so far (global),
+   isCurrent()=false when superseded/sleep-interrupted. */
+function speakBrowser(text,onWord,onDone,isCurrent){
+ speechSynthesis.cancel();currentSpoken=text;
+ const chunks=speechChunks(text);let idx=0,boundarySeen=false;
+ const totalWords=chunks.reduce((a,c)=>a+c.words,0);
+ const fallback=setInterval(()=>{if(!isCurrent()){clearInterval(fallback);return}
+  if(!boundarySeen&&onWord)onWord(Math.min(totalWords,(speakNatural._shown=(speakNatural._shown||0)+1)))},430);
+ speakNatural._shown=0;
+ const finish=()=>{clearInterval(fallback);speechEndedAt=Date.now();if(isCurrent()&&onDone)onDone()};
+ const next=()=>{
+  if(!isCurrent()){clearInterval(fallback);return}
+  if(idx>=chunks.length){finish();return}
+  const chunk=chunks[idx++];
+  const u=new SpeechSynthesisUtterance(chunk.text);
+  u.rate=VOICE_RATE;u.pitch=VOICE_PITCH;u.volume=1;u.lang='en-US';
+  const v=pickVoice();if(v){u.voice=v;u.lang=v.lang}
+  u.onstart=()=>{if(isCurrent())setState('speaking')};
+  u.onboundary=e=>{if(!isCurrent()||e.charIndex==null)return;boundarySeen=true;
+   const upto=chunk.text.slice(0,e.charIndex+(e.charLength||0));
+   const n=chunk.wordOffset+(upto.match(/\S+\s*/g)||[]).length;
+   speakNatural._shown=n;if(onWord)onWord(n)};
+  u.onend=()=>{if(!isCurrent()){clearInterval(fallback);return}
+   speakNatural._shown=chunk.wordOffset+chunk.words;
+   if(onWord)onWord(speakNatural._shown);
+   if(idx<chunks.length)setTimeout(next,420);else finish()}; // natural pause between sentences
+  u.onerror=e=>{if(e.error==='interrupted'||e.error==='canceled'){clearInterval(fallback);return}
+   if(idx<chunks.length)setTimeout(next,120);else finish()};
+  setState('speaking');speechSynthesis.speak(u)};
+ next()}
+
+/* Server TTS first (Edge Ava neural, calm) — same voice every browser.
+   Falls back to ranked browser voice if the endpoint fails. */
+let serverAudio=null,serverAudioUrl='',lipTimer=null;
+function isSpeaking(){return (serverAudio&&!serverAudio.paused&&!serverAudio.ended)||('speechSynthesis' in window&&speechSynthesis.speaking)}
+function stopServerAudio(){if(serverAudio){try{serverAudio.pause()}catch(e){}serverAudio=null}
+ if(serverAudioUrl){URL.revokeObjectURL(serverAudioUrl);serverAudioUrl=''}
+ clearInterval(lipTimer);lipTimer=null}
+async function speakNatural(text,onWord,onDone,isCurrent){
+ stopServerAudio();if('speechSynthesis' in window)speechSynthesis.cancel();
+ currentSpoken=text;
+ const totalWords=(text.match(/\S+/g)||[]).length;let shown=0;
+ try{
+  const ctl=new AbortController();const tmo=setTimeout(()=>ctl.abort(),9000);
+  const r=await fetch('/api/tts',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({text}),signal:ctl.signal}).finally(()=>clearTimeout(tmo));
+  if(!r.ok)throw new Error('tts '+r.status);
+  const blob=await r.blob();if(!isCurrent())return;
+  serverAudioUrl=URL.createObjectURL(blob);
+  const a=new Audio(serverAudioUrl);serverAudio=a;a.preload='auto';
+  // amplitude lip-sync when WebAudio allowed; timed pulses otherwise
+  let analyser=null,data=null;
+  try{const ctx=new (window.AudioContext||window.webkitAudioContext)();
+   const src=ctx.createMediaElementSource(a);analyser=ctx.createAnalyser();
+   analyser.fftSize=256;data=new Uint8Array(analyser.frequencyBinCount);
+   src.connect(analyser);analyser.connect(ctx.destination);
+   if(ctx.state==='suspended')ctx.resume()}catch(e){}
+  a.onplay=()=>{if(isCurrent())setState('speaking')};
+  a.ontimeupdate=()=>{if(!isCurrent()||!a.duration)return;
+   const n=Math.min(totalWords,Math.floor(totalWords*a.currentTime/a.duration));
+   if(n>shown){shown=n;if(onWord)onWord(n)}};
+  lipTimer=setInterval(()=>{if(!isCurrent()||a.paused)return;
+   if(analyser){analyser.getByteTimeDomainData(data);
+    let peak=0;for(const v of data)peak=Math.max(peak,Math.abs(v-128));
+    document.documentElement.style.setProperty('--jaw',Math.min(7,peak/9)+'px');
+    if(peak>14)lipPulse()}
+   else lipPulse()},150);
+  a.onended=()=>{clearInterval(lipTimer);lipTimer=null;
+   document.documentElement.style.setProperty('--jaw','0px');
+   if(onWord)onWord(totalWords);speechEndedAt=Date.now();
+   if(isCurrent()&&onDone)onDone()};
+  a.onerror=()=>{clearInterval(lipTimer);if(isCurrent())speakBrowser(text,onWord,onDone,isCurrent)};
+  setState('speaking');await a.play();
+ }catch(e){if(isCurrent())speakBrowser(text,onWord,onDone,isCurrent)}}
+
+function speakReport(msg){
+ if(!voiceOn)return;
+ const seq=++reportSeq;
+ const words=msg.match(/\S+\s*/g)||[msg];let shown=0;
+ const box=document.getElementById('statusText');box.textContent=msg;
+ const reveal=n=>{if(seq!==reportSeq)return;if(n>shown)lipPulse();shown=Math.min(words.length,n)};
+ speakNatural(msg,reveal,()=>{box.textContent=msg;setState('awake');stayAwake()},
+  ()=>seq===reportSeq)}
+let lastStatusMsg='',lastStatusAt=0;
+function showStatus(msg,kind,opts){
+ if(msg===lastStatusMsg&&Date.now()-lastStatusAt<12000)return; // no repeated reports
+ lastStatusMsg=msg;lastStatusAt=Date.now();
+ const t=document.getElementById('statusToast');
+ document.getElementById('statusText').textContent=msg;
+ t.className='show '+(kind||'working');clearTimeout(statusTimer);
+ if(kind==='working'){statusTimer=setTimeout(()=>{t.className=''},20000)}
+ if(kind!=='working'){statusTimer=setTimeout(()=>{t.className=''},9000);
+  if(opts&&opts.major&&!opts.silent)speakReport(msg)}}
+document.getElementById('statusToast').onclick=()=>{document.getElementById('statusToast').className=''};
+const VIEW_NAMES=['overview','watchlist','runs','digest','artifacts','connectors','settings'];
+function currentView(){const p=location.pathname.replace(/^\//,'');
+ if(VIEW_NAMES.includes(p))return p;
+ const legacy=(location.hash||'').slice(1);
+ return VIEW_NAMES.includes(legacy)?legacy:'overview'}
+function goTo(view){if(currentView()!==view||location.hash)history.pushState(null,'','/'+view);
+ route();const before=JSON.stringify(DATA);loadState().then(()=>{if(JSON.stringify(DATA)!==before&&currentView()===view){const y=window.scrollY;route();window.scrollTo(0,y)}})}
+function route(){
+ const legacy=(location.hash||'').slice(1);
+ if(VIEW_NAMES.includes(legacy))history.replaceState(null,'','/'+legacy);
+ const name=currentView();const all=VIEWS();const v=all[name]||all.overview;
+ if(name!=='overview')document.body.classList.remove('chat-max');
+ document.querySelector('.voice').style.display=name==='overview'?'':'none'; // Talk/Ask: page 1 only
+ window._lastRoute=name;
+ document.querySelectorAll('#dots a').forEach(a=>a.classList.toggle('on',a.getAttribute('href')==='/'+name));
+ document.getElementById('pageTitle').textContent=v.title;
+ document.getElementById('pageSub').textContent=v.sub;
+ const _talk=document.getElementById('talkCard');if(_talk&&app.contains(_talk))app.after(_talk);
+ app.innerHTML=`<div class="view on">${v.html}</div>`;
+ window.scrollTo(0,0);const ph=DATA.phase&&DATA.phase.name;
+ const cur=document.body.dataset.state;setState(['speaking','listening'].includes(cur)?cur:(ph&&STATES[ph]?ph:v.state));bindActs(app);consolidate(name);syncSweater();syncStrip();
+ loadRepos();loadConnectors();if(name==='settings'){bindFly(app);loadFly()}if(document.body.classList.contains('chat-max'))renderMaxLogs();
+ const hf=document.getElementById('hackForm');
+ if(hf){hf.onsubmit=e=>{e.preventDefault();saveHack()};
+  hf.querySelectorAll('[data-hack-check]');document.querySelectorAll('[data-hack-check]').forEach(c=>c.onchange=()=>saveHack())}
+ const sz=document.getElementById('sleepZeroSwitch');if(sz)sz.classList.toggle('on',localStorage.spriteopsSleepZero!=='0');
+}
+
+
+/* --- maximized chat: thread, □/✕, live log tracking --- */
+let chatData=[];try{chatData=JSON.parse(sessionStorage.spriteopsChat||'[]')}catch(e){chatData=[]}
+let chatPending=null;
+function saveChat(){try{sessionStorage.spriteopsChat=JSON.stringify(chatData.slice(-16))}catch(e){}}
+function chatBubble(role,text,label,working){
+ const d=document.createElement('div');d.className='chat-msg '+(role==='user'?'me':'her');
+ const sp=document.createElement('span');sp.className='msg-text'+(working?' live':'');sp.textContent=text;d.appendChild(sp);
+ const sm=document.createElement('small');sm.textContent=label||(role==='user'?'You':'SpriteOps');d.appendChild(sm);return d}
+function renderChat(){
+ const box=document.getElementById('chatThread');if(!box)return;
+ const nearBottom=box.scrollHeight-box.scrollTop-box.clientHeight<140;
+ box.innerHTML='';
+ if(!chatData.length&&!chatPending)
+  box.appendChild(chatBubble('assistant',"Hi, I'm awake now, what do you want me to do?",'SpriteOps'));
+ chatData.forEach((m,i)=>{
+  const lastAssistant=i===chatData.length-1&&m.role!=='user';
+  const b=chatBubble(m.role,m.text,m.role==='user'?'You':'SpriteOps');
+  if(lastAssistant)b.dataset.lastAssistant='1';box.appendChild(b)});
+ if(chatPending){
+  box.appendChild(chatBubble('user',chatPending.user,'You'));
+  const b=chatBubble('assistant',chatPending.assistant,'SpriteOps · '+(chatPending.working?'working':'done'),chatPending.working);
+  b.dataset.lastAssistant='1';box.appendChild(b)}
+ if(nearBottom||document.body.classList.contains('chat-max'))box.scrollTop=box.scrollHeight}
+function syncChatStatus(){
+ const ph=DATA.phase||{};const label=(STATES[document.body.dataset.state]||{}).label||ph.name||'Awake';
+ const detail=ph.detail&&ph.detail!=='Idle'?ph.detail:label;
+ const cp=document.getElementById('chatPhase');
+ if(cp){cp.innerHTML='';const b=document.createElement('b');b.textContent='● '+label;
+  cp.appendChild(b);cp.appendChild(document.createTextNode(' · maximized chat, other cards hidden'))}
+ const mt=document.getElementById('chatMobileText');
+ if(mt){mt.innerHTML='';mt.appendChild(document.createTextNode('Live: '));
+  const b=document.createElement('b');b.textContent=detail;mt.appendChild(b);
+  mt.appendChild(document.createTextNode(' · logs beside chat on large desktop'))}}
+function renderMaxLogs(){
+ syncChatStatus();
+ const well=document.getElementById('maxLogsWell');if(!well)return;
+ const ev=(DATA.events||[]).slice(0,18).reverse(); // chronological, latest last
+ const ph=DATA.phase||{};
+ const rows=ev.map((e,i)=>{
+  const line=`<span class="t">${esc(fmtTs(e.ts))}</span> <span class="o">[${esc(String(e.kind||'event').toUpperCase())}]</span> ${esc(e.detail||'')}${e.repo&&!String(e.detail||'').includes(e.repo)?' · '+esc(e.repo):''}`;
+  return i===ev.length-1?`<span class="now">${line}</span>`:line});
+ // Exact current action on top of history when phase moved past last event
+ const last=ev[ev.length-1];
+ if(ph.name&&(!last||(ph.ts&&ph.ts>last.ts+1)||(ph.detail&&last.detail!==ph.detail))){
+  const line=`<span class="t">${esc(fmtTs(ph.ts))}</span> <span class="o">[${esc(String(ph.name).toUpperCase())}]</span> ${esc(ph.detail||phaseLabel())}${ph.repo&&!String(ph.detail||'').includes(ph.repo)?' · '+esc(ph.repo):''}`;
+  if(rows.length)rows[rows.length-1]=rows[rows.length-1].replace('class="now"','');
+  rows.push(`<span class="now">${line}</span>`)}
+ well.innerHTML=rows.length?rows.join('\n'):'No events yet. Ask her something, or Manual Wake.';
+ well.scrollTop=well.scrollHeight}
+function setChatMax(on){
+ if(on&&currentView()!=='overview')return;
+ document.body.classList.toggle('chat-max',!!on);
+ if(on){renderChat();renderMaxLogs();window.scrollTo(0,0);
+  const inp=document.getElementById('voiceInput');if(inp&&matchMedia('(min-width:721px)').matches)inp.focus()}
+ else{const card=document.getElementById('talkCard');
+  if(card)card.scrollIntoView({block:'center'});
+  const b=document.getElementById('chatMaxBtn');if(b)b.focus()}}
+document.getElementById('chatMaxBtn').onclick=()=>setChatMax(true);
+document.getElementById('chatRestoreBtn').onclick=()=>setChatMax(false);
+addEventListener('keydown',e=>{if(e.key==='Escape'&&document.body.classList.contains('chat-max'))setChatMax(false)});
+/* while maximized, track her exact actions live (events + phase), without
+   re-rendering the page or disturbing typing/chat scroll */
+setInterval(async()=>{
+ if(!document.body.classList.contains('chat-max')||document.hidden)return;
+ await loadState();
+ const cur=document.body.dataset.state,ph=DATA.phase&&DATA.phase.name;
+ if(ph&&STATES[ph]&&!['speaking','listening'].includes(cur)&&cur!==ph)setState(ph);
+ renderMaxLogs();syncStrip();
+},2500);
+renderChat();
+
+let voiceOn=localStorage.spriteopsVoice==='1';
+const vT=document.getElementById('voiceToggle');vT.classList.toggle('on',voiceOn);
+let replySeq=0,replyTimer=null,activeReply='';
+function finishReply(seq){if(seq!==replySeq)return;clearInterval(replyTimer);replyTimer=null;
+ const box=document.getElementById('voiceAnswer');box.textContent=activeReply;
+ const bub=document.querySelector('#chatThread [data-last-assistant] .msg-text');
+ if(bub&&activeReply)bub.textContent=activeReply;
+ if(DATA.phase)DATA.phase={...DATA.phase,name:'awake',detail:'Awake · talking with you'};
+ setState('awake');stayAwake()}
+vT.onclick=()=>{voiceOn=!voiceOn;localStorage.spriteopsVoice=voiceOn?'1':'';vT.classList.toggle('on',voiceOn);
+ if(!voiceOn){stopServerAudio();if('speechSynthesis' in window)speechSynthesis.cancel();finishReply(replySeq)}};
+async function wakeVisibly(){if(document.body.dataset.state!=='sleeping')return;
+ clearTimeout(awakeTimer);setState('waking');
+ if(DATA.phase)DATA.phase={...DATA.phase,name:'waking',detail:'Waking · disk mounting'};
+ await new Promise(r=>setTimeout(r,950));setState('awake');
+ if(DATA.phase)DATA.phase={...DATA.phase,name:'awake',detail:'Awake · ready'}}
+function presentReply(text){
+ const seq=++replySeq;activeReply=text;clearInterval(replyTimer);
+ if(!chatPending&&(!chatData.length||chatData[chatData.length-1].role==='user'||chatData[chatData.length-1].text!==text)){
+  chatData.push({role:'assistant',text});chatData=chatData.slice(-16);saveChat()}
+ renderChat();
+ const box=document.getElementById('voiceAnswer');box.style.display='block';box.textContent='';
+ const words=text.match(/\S+\s*/g)||[text];let shown=0;
+ const reveal=n=>{if(seq!==replySeq)return;if(n>shown)lipPulse();shown=Math.max(shown,Math.min(words.length,n));
+  box.textContent=words.slice(0,shown).join('');
+  const bub=document.querySelector('#chatThread [data-last-assistant] .msg-text');
+  if(bub){bub.textContent=words.slice(0,shown).join('');
+   const th=document.getElementById('chatThread');th.scrollTop=th.scrollHeight}};
+ // Answer text shows NOW. Voice/TTS trouble must never look like silence:
+ // reveal on a timer regardless, speech sync only speeds it up.
+ replyTimer=setInterval(()=>{reveal(shown+1);if(shown>=words.length){clearInterval(replyTimer);replyTimer=null;if(!voiceOn)finishReply(seq)}},95);
+ if(!voiceOn){setState('speaking');return}
+ speakNatural(text,reveal,()=>finishReply(seq),()=>seq===replySeq)}
+
+/* --- hands-free: sleep interrupt, transcript quality, action executor --- */
+let pendingHeard=null;
+const SLEEP_RE=/\b(sleep now|go to sleep|go sleep|rest now|shut up|be quiet|quiet now|stop talking)\b/i;
+function stopSpeech(){replySeq++;reportSeq++;clearInterval(replyTimer);replyTimer=null;stopServerAudio();
+ if('speechSynthesis' in window)speechSynthesis.cancel();currentSpoken='';speechEndedAt=Date.now()}
+async function goSleepNow(){stopSpeech();clearTimeout(awakeTimer);pendingHeard=null;
+ const box=document.getElementById('voiceAnswer');box.style.display='block';box.textContent='Sleeping now.';
+ chatPending=null;chatData.push({role:'assistant',text:'Sleeping now.'});chatData=chatData.slice(-16);saveChat();renderChat();
+ if(DATA.phase)DATA.phase={...DATA.phase,name:'sleeping',detail:'Idle'};
+ setState('sleeping');
+ try{await fetch('/api/sleep',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})}catch(e){}
+ await loadState();if(DATA.phase)DATA.phase={...DATA.phase,name:'sleeping',detail:'Idle'};
+ const y=window.scrollY;route();window.scrollTo(0,y);setState('sleeping');
+ showStatus('Sleeping now. Say hey when you need her.','success',{silent:true})}
+function correctTranscript(t){return t
+ .replace(/\bdie jest\b/gi,'digest').replace(/\bsprite ops\b/gi,'spriteops')
+ .replace(/\b(sweeter|weather) mode\b/gi,'sweater mode')
+ .replace(/\bwatch list\b/gi,'watchlist').replace(/\bpullup\b/gi,'pull up')
+ .replace(/\bconnect (hers|us)\b/gi,'connectors').trim()}
+const CMD_WORDS=/\b(scan|digest|sweater|sleep|wake|status|repo|connect|disconnect|watchlist|artifact|connector|pull up|open|show|add|watch|repro|copy|settings|runs|hey|hello|explain|how it works|how do you work)\b/i;
+/* Spoken words live ONLY in this heard-status line (or the status toast off
+   page 1), never in the Ask input, so they cannot be re-asked as junk. */
+function showHeard(text,label){
+ const el=document.getElementById('heardStatus');if(!el)return;
+ if(!text){el.style.display='none';el.textContent='';return}
+ el.style.display='block';el.innerHTML='';
+ const b=document.createElement('b');b.textContent=(label||'Heard')+': ';
+ el.appendChild(b);el.appendChild(document.createTextNode(text));
+ if(currentView()!=='overview')showStatus((label||'Heard')+': '+text,'working',{silent:true})}
+function pickAlternative(result){let best=null,bestScore=-1;
+ for(let i=0;i<result.length;i++){const a=result[i];const t=correctTranscript(a.transcript||'');
+  if(!t)continue;let s=(a.confidence||0.5);
+  if(CMD_WORDS.test(t))s+=0.35;
+  if(/[\w.-]+\/[\w.-]+/.test(t))s+=0.2;
+  if(t.split(/\s+/).length>=2)s+=0.05;
+  if(s>bestScore){bestScore=s;best={text:t,confidence:(a.confidence==null?null:a.confidence)}}}
+ return best||{text:'',confidence:null}}
+async function executeActions(actions){
+ for(const a of (actions||[])){
+  if(a.type==='navigate'){if(currentView()!==a.view){goTo(a.view);
+    for(let i=0;i<25&&window._lastRoute!==a.view;i++)await new Promise(r=>setTimeout(r,120));
+    await new Promise(r=>setTimeout(r,150))}else route()}
+  else if(a.type==='sweater'){const on=a.on==null?!document.body.classList.contains('sweater-on'):a.on;
+   document.body.classList.toggle('sweater-on',on);localStorage.spriteopsSweater=on?'1':'';syncSweater()}
+  else if(a.type==='voice'){if(voiceOn!==a.on)vT.onclick()}
+  else if(a.type==='listen'){if(listenOn!==a.on)lT.onclick()}
+  else if(a.type==='sleepzero'){localStorage.spriteopsSleepZero=a.on?'1':'0';
+   const sz=document.getElementById('sleepZeroSwitch');if(sz)sz.classList.toggle('on',a.on);
+   if(a.on)stayAwake();else clearTimeout(awakeTimer)}
+  else if(a.type==='select_repo'){setSelectedRepo(a.repo);await loadRepos();
+   const inp=document.getElementById('repoInput'),sel=document.getElementById('repoSelect');
+   if(inp)inp.value=a.repo;if(sel&&[...sel.options].some(o=>o.value===a.repo))sel.value=a.repo}
+  else if(a.type==='repo_search'){await loadRepos();
+   const inp=document.getElementById('repoSearch');
+   if(inp){inp.value=a.value||'';inp.dispatchEvent(new Event('input'))}}
+  else if(a.type==='conn_search'){await loadConnectors();
+   const inp=document.getElementById('connSearch');
+   if(inp){inp.value=a.value||'';inp.dispatchEvent(new Event('input'))}}
+  else if(a.type==='flow_run'){try{await backend('/api/flow/run',{repo:a.repo||repo()},'Run Flow')}catch(e){}}
+  else if(a.type==='copy_thread'){try{await navigator.clipboard.writeText(latestThread())}catch(e){}}
+  else if(a.type==='test_connector'){try{const hh=await (await fetch('/health')).json();DATA.mode=hh.mode}catch(e){}}
+  else if(a.type==='connect'){setTimeout(()=>{location.href='/auth/github'},2400)}
+  else if(a.type==='sleep'){await goSleepNow();return}
+ }}
+function presentAnywhere(text){clearTimeout(statusTimer);document.getElementById('statusToast').className='';
+ const view=currentView();
+ if(view==='overview'){presentReply(text);return}
+ // Talk panel is page-1 only: report via toast, typed in sync with speech
+ const t=document.getElementById('statusToast');t.className='show success';
+ clearTimeout(statusTimer);statusTimer=setTimeout(()=>{t.className=''},14000);
+ if(voiceOn)speakReport(text);
+ else document.getElementById('statusText').textContent=text;
+ const box=document.getElementById('voiceAnswer');box.style.display='block';box.textContent=text}
+
+async function ask(q,opts){opts=opts||{};const typed=!q;
+ q=correctTranscript((q||document.getElementById('voiceInput').value).trim());
+ if(typed)document.getElementById('voiceInput').value=''; // captured once, never re-asked
+ if(opts.spoken)showHeard(q);else if(typed)showHeard('');
+ const box=document.getElementById('voiceAnswer');
+ if(!q){box.style.display='block';box.textContent='Ask me anything, or tell me to run a scan.';return}
+ if(SLEEP_RE.test(q)&&!/why|how|when|what/i.test(q)){await goSleepNow();return}
+ if(pendingHeard&&/^(yes|yeah|yep|correct|that'?s right)[.! ]*$/i.test(q)){
+  const orig=pendingHeard;pendingHeard=null;return ask(orig,{confidence:1,spoken:true})}
+ if(pendingHeard&&/^(no|nope|wrong)[.! ]*$/i.test(q)){pendingHeard=null;
+  box.style.display='block';box.textContent='Okay, say it again and I will listen.';setState('listening');return}
+ if(opts.confidence!=null&&opts.confidence<0.45&&!CMD_WORDS.test(q)){
+  pendingHeard=q;await wakeVisibly();box.style.display='block';
+  presentAnywhere('I heard "'+q+'" but I am not sure. Say yes if that is right, or repeat it.');return}
+ await wakeVisibly();
+ box.style.display='block';box.textContent='…';setState('searching');showStatus('Ask — she is checking live state…','working');
+ chatPending={user:q,assistant:'Checking live state…',working:true};renderChat();renderMaxLogs();
+ if(DATA.phase)DATA.phase={...DATA.phase,name:'searching',detail:'Checking live state'};
+ const hist=JSON.parse(sessionStorage.spriteopsChat||'[]');
+ try{const ctl=new AbortController();const tmo=setTimeout(()=>ctl.abort(),45000);
+  const resp=await fetch('/api/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q,history:hist,confidence:opts.confidence==null?null:opts.confidence}),signal:ctl.signal}).finally(()=>clearTimeout(tmo));
+  const d=await resp.json();
+  if(!resp.ok||!d.answer)throw new Error(d.error||('ask '+resp.status));
+  hist.push({role:'user',text:q},{role:'assistant',text:d.answer});
+  sessionStorage.spriteopsChat=JSON.stringify(hist.slice(-16));
+  chatData=hist.slice(-16);chatPending=null;renderChat();
+  if(d.action==='sleep'||(d.actions||[]).some(a=>a.type==='sleep')){await goSleepNow();return}
+  // Respond FIRST. State/repos/connectors refresh must not delay her reply.
+  presentAnywhere(d.answer);
+  executeActions(d.actions&&d.actions.length?d.actions:
+   (d.action==='sweater'?[{type:'sweater',on:null}]:d.action==='connect'?[{type:'connect'}]:[]))
+   .then(async()=>{await loadState();if(d.phase)DATA.phase=d.phase;
+    const y=window.scrollY;route();window.scrollTo(0,y);
+    const b=document.getElementById('voiceAnswer');b.style.display='block';
+    if(!activeReply||b.textContent!==activeReply)b.textContent=d.answer;
+    loadRepos();loadConnectors();if(document.body.classList.contains('chat-max'))renderMaxLogs()}).catch(()=>{})}
+ catch(e){const msg=e.name==='AbortError'?'That took too long, I may still be waking. Ask me again.':'I could not reach my backend: '+e.message;
+  if(chatPending){chatPending.assistant=msg;chatPending.working=false;renderChat()}
+  box.style.display='block';box.textContent=msg;setState('error');showStatus('Ask — failed: '+msg,'failure')}}
+document.getElementById('askBtn').onclick=()=>ask();
+document.getElementById('kiteBtn').onclick=()=>ask();
+document.getElementById('voiceInput').addEventListener('keydown',e=>{if(e.key==='Enter')ask()});
+document.getElementById('micBtn').onclick=async()=>{const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+ if(!SR){document.getElementById('voiceAnswer').style.display='block';document.getElementById('voiceAnswer').textContent='Voice input is not available in this browser. Type your question instead.';return}
+ stopSpeech(); // Talk cuts her off first, so the mic never hears her own reply
+ wakeVisibly(); // wake in parallel: mic starts now, first words are not missed
+ const r=new SR();r.lang='en-NG';r.interimResults=true;r.maxAlternatives=5;setState('listening');
+ if(DATA.phase)DATA.phase={...DATA.phase,name:'listening',detail:'Listening…'};
+ showHeard('Listening…','Mic');
+ let micDone=false;
+ r.onresult=e=>{if(micDone)return;const res=e.results[e.results.length-1];const pick=pickAlternative(res);
+  if(pick.text)showHeard(pick.text); // status only, Ask input untouched
+  if(!res.isFinal)return;
+  micDone=true;try{r.stop()}catch(err){}
+  if(SLEEP_RE.test(pick.text)){goSleepNow();return}
+  ask(pick.text,{confidence:pick.confidence,spoken:true})};
+ r.onerror=e=>{const b=document.getElementById('voiceAnswer');b.style.display='block';
+  const denied=e.error==='not-allowed'||e.error==='service-not-allowed';
+  b.textContent=denied?'Microphone permission denied. Allow mic access in your browser settings, or type your question instead.'
+   :'Mic '+(e.error||'error')+'. Type your question instead.';
+  showHeard('');showStatus(b.textContent,'failure');setState('awake');stayAwake()};
+ r.onend=()=>{if(document.body.dataset.state==='listening'){setState('awake');stayAwake()}};
+ try{r.start();setTimeout(()=>{if(!micDone&&document.body.dataset.state==='listening'){micDone=true;try{r.stop()}catch(e){}
+   showHeard('');const b=document.getElementById('voiceAnswer');b.style.display='block';
+   b.textContent="I didn't hear a command. Tap Talk and speak again, or type your question.";
+   showStatus(b.textContent,'failure');setState('awake');stayAwake()}},15000)}catch(e){setState('awake');stayAwake()}};
+if('speechSynthesis' in window)pickVoice(); // preload + rank voices early
+
+document.querySelectorAll('.mascot,.avatar').forEach(el=>{const j=document.createElement('span');j.className='jaw';j.setAttribute('aria-hidden','true');
+ const im=document.createElement('img');im.src='assets/state-awake2-black.jpg';im.alt='';j.appendChild(im);el.appendChild(j)});
+/* syllable jaw driver: her real lower face dips with speech rhythm */
+(function jawDriver(){let last=0,rested=true;const tick=t=>{requestAnimationFrame(tick);
+ if(document.body.dataset.state!=='speaking'){if(!rested){rested=true;document.documentElement.style.setProperty('--jaw','0px')}return}
+ rested=false;
+ if(t-last<70)return;last=t;
+ const env=Math.abs(Math.sin(t/130))*Math.abs(Math.sin(t/47+1.3));
+ const px=(env*3.4).toFixed(2);document.documentElement.style.setProperty('--jaw',px+'px')};
+ requestAnimationFrame(tick)})();
+function lipPulse(){document.documentElement.style.setProperty('--jaw',(2+Math.random()*2).toFixed(2)+'px')}
+
+/* always-listening: separate toggle, continuous recognition, wake detection */
+let listenOn=localStorage.spriteopsListen==='1',recog=null,recogRestart=null,recogWatchdog=null,silentCycles=0;
+let lastTranscript='',lastTranscriptAt=0,lastAskAt=0,speechEndedAt=0,recogErrors=0,currentSpoken='';
+const lT=document.getElementById('listenToggle');
+function listenIndicator(){const el=document.getElementById('listenIndicator');
+ el.style.display=listenOn?'flex':'none'}
+function stopListening(){clearTimeout(recogRestart);clearTimeout(recogWatchdog);
+ if(recog){try{recog.onend=null;recog.stop()}catch(e){}recog=null}
+ listenIndicator()}
+function startListening(){
+ const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+ if(!SR){showStatus('Always listening — not available in this browser. Type or use Talk where supported.','failure');
+  listenOn=false;localStorage.spriteopsListen='';lT.classList.remove('on');listenIndicator();return}
+ if(recog)return;
+ recog=new SR();recog.lang='en-NG';recog.continuous=true;recog.interimResults=true;recog.maxAlternatives=5;
+ recog.onresult=e=>{silentCycles=0;
+  const res=e.results[e.results.length-1];
+  const pick=pickAlternative(res);const t=pick.text;if(!t)return;
+  if(!res.isFinal){ // interim transcript: heard-status only, never the Ask input
+   if(document.body.dataset.state!=='speaking'&&!isSpeaking())showHeard(t);
+   return}
+  if(SLEEP_RE.test(t)){showHeard(t);goSleepNow();return}
+  const norm0=t.toLowerCase().replace(/[^a-z0-9 ]/g,'').trim();
+  if(document.body.dataset.state==='speaking'||isSpeaking()){
+   // barge-in: user voice stops her, her own echo does not
+   const spoken=currentSpoken.toLowerCase().replace(/[^a-z0-9 ]/g,'');
+   const words=norm0.split(' ').filter(Boolean);
+   const echo=spoken.includes(norm0)||words.filter(w=>spoken.includes(w)).length/Math.max(words.length,1)>0.7;
+   if(echo||(words.length<2&&!/^(hey|hi|hello)$/.test(norm0))){showHeard('');return}
+   speechSynthesis.cancel();speechEndedAt=Date.now();currentSpoken='';
+   showStatus('Listening — go ahead.','working',{silent:true});
+  } else if(Date.now()-speechEndedAt<1200)return; // brief echo tail
+  const norm=t.toLowerCase().replace(/[^a-z0-9 ]/g,'').trim();
+  const wake=/\b(hey|hi|hello)\b/.test(norm);if(wake)window.__lastWakeAt=Date.now();
+  if(!wake&&norm===lastTranscript&&Date.now()-lastTranscriptAt<20000){showHeard('');return} // dedupe repeats (hey always wakes)
+  const hist=JSON.parse(sessionStorage.spriteopsChat||'[]');
+  const lastAnswer=(hist.filter(h=>h.role==='assistant').pop()||{}).text||'';
+  if(lastAnswer&&lastAnswer.toLowerCase().includes(norm.slice(0,40))){showHeard('');return} // her own words
+  if(!wake&&Date.now()-lastAskAt<5000&&Date.now()-(window.__lastWakeAt||0)>15000){showHeard('');return} // ask cooldown (hey + post-wake commands bypass)
+  lastTranscript=norm;lastTranscriptAt=Date.now();lastAskAt=Date.now();
+  const low=t.toLowerCase();
+  const addressed=wake||/\b(spriteops|sprite ops|ops)\b/.test(low);
+  const command=/\b(scan|run|check|digest|sleep|wake|sweater|status|connect|disconnect|repo|artifact|connector|help|what|how|why|when|list|add|regenerate|explain)\b/.test(low);
+  if(!addressed&&!command){showHeard('');return} // ignore ambient speech
+  const clean=t.replace(/^(hey|hi|hello)[, ]*/i,'').replace(/^(spriteops|sprite ops|sprite|ops)[, ]*/i,'').trim();
+  showHeard(t); // status only, Ask input untouched
+  if(!clean){ // just "hey": wake, acknowledge, listen
+   window.__lastWakeAt=Date.now();
+   wakeVisibly().then(()=>{presentAnywhere("Hi, I'm awake now, what do you want me to do?");
+    setTimeout(()=>{if(listenOn&&document.body.dataset.state==='awake')setState('listening')},2600)});
+   return}
+  ask(clean,{confidence:pick.confidence,spoken:true})};
+ recog.onerror=e=>{
+  recogErrors++;
+  if(recogErrors>=4){listenOn=false;localStorage.spriteopsListen='';lT.classList.remove('on');stopListening();
+   showStatus('Always listening stopped after repeated microphone errors. Toggle it on to retry.','failure');return}
+  if(e.error==='not-allowed'||e.error==='service-not-allowed'){
+   listenOn=false;localStorage.spriteopsListen='';lT.classList.remove('on');stopListening();
+   showStatus('Always listening — microphone permission denied. Toggle it on again to allow.','failure')}};
+ recog.onend=()=>{recog=null;
+  if(listenOn)recogRestart=setTimeout(startListening,900+recogErrors*700)}; // continuous, self-restarting
+ try{recog.start();listenIndicator();
+  /* watchdog: some browsers' recognition silently never returns.
+     Restart it; after repeated silent cycles, tell the user plainly. */
+  clearTimeout(recogWatchdog);
+  recogWatchdog=setTimeout(()=>{if(!listenOn||!recog)return;silentCycles++;
+   if(silentCycles>=3){showStatus('Always listening is on, but this browser is not returning any transcripts. Check mic permission, or use Talk/type instead.','failure');silentCycles=0}
+   try{recog.stop()}catch(e){}},25000);
+  if(document.body.dataset.state!=='speaking')setState('listening')}
+ catch(e){recog=null;if(listenOn)recogRestart=setTimeout(startListening,1200)}}
+lT.classList.toggle('on',listenOn);
+lT.onclick=()=>{listenOn=!listenOn;localStorage.spriteopsListen=listenOn?'1':'';
+ lT.classList.toggle('on',listenOn);
+ if(listenOn){showStatus('Always listening on. Just say hey, or give a command. Mic indicator stays visible.','success');
+  startListening()}
+ else{stopListening();setState('awake');
+  showStatus('Always listening off. Microphone stopped. Voice feedback unchanged.','success')}};
+listenIndicator();
+if(listenOn)startListening(); // resumes after reload; browser may require permission already granted
+
+bindActs(document.querySelector('.topbar'));
+if(localStorage.spriteopsSweater)document.body.classList.add('sweater-on');syncSweater();
+const tickClock=()=>{document.getElementById('clock').textContent=new Date().toLocaleString(undefined,{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})};
+tickClock();setInterval(tickClock,30000);
+/* live sync: refresh info/logs every 15s, never while typing or talking */
+let _syncHash='';
+setInterval(async()=>{if(document.hidden)return;
+ const ae=document.activeElement;
+ if(ae&&/INPUT|SELECT|TEXTAREA/.test(ae.tagName))return;
+ if(['speaking','listening'].includes(document.body.dataset.state))return;
+ const snap=()=>{const d={...DATA};delete d.server_time;return JSON.stringify(d)};
+ const before=snap();await loadState();const after=snap();
+ if(after!==before){const y=window.scrollY;route();window.scrollTo(0,y)}else syncStrip();
+},15000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)loadState().then(()=>{const y=window.scrollY;route();window.scrollTo(0,y)})});
+(function microGaze(){const r=document.documentElement.style;
+ const tick=()=>{const st=document.body.dataset.state;
+  if(['awake','done','listening','speaking','waking'].includes(st)){
+   r.setProperty('--gx',(Math.random()*4-2).toFixed(1)+'px');
+   r.setProperty('--gy',(Math.random()*2.4-1.2).toFixed(1)+'px');
+   r.setProperty('--gr',(Math.random()*2-1).toFixed(2)+'deg')}
+  setTimeout(tick,2400+Math.random()*2400)};tick()})();
+async function loadRepos(){const sel=document.getElementById('repoSelect');if(!sel)return;
+ const drawAll=repos=>{const inp=document.getElementById('repoSearch');
+  const draw=q=>{sel.innerHTML=repos.filter(r=>!q||r.full_name.toLowerCase().includes(q))
+   .map(r=>`<option value="${esc(r.full_name)}">${esc(r.full_name)}${r.private?' · private':''} · ${r.open_issues} open</option>`).join('')||'<option>No repos match</option>';
+   if(selectedRepo&&[...sel.options].some(o=>o.value===selectedRepo))sel.value=selectedRepo;
+   const ri=document.getElementById('repoInput');if(ri&&selectedRepo)ri.value=selectedRepo};
+  draw(inp?inp.value.trim().toLowerCase():'');
+  sel.onchange=()=>{setSelectedRepo(sel.value);const ri=document.getElementById('repoInput');if(ri)ri.value=sel.value};
+  if(inp)inp.oninput=()=>draw(inp.value.trim().toLowerCase())};
+ if(window._repos){drawAll(window._repos);return}
+ try{const d=await (await fetch('/api/repos')).json();if(d.error)throw new Error(d.error);
+  window._repos=d.repos;drawAll(d.repos);
+ }catch(e){sel.innerHTML='<option>'+esc(e.message)+' Open Connectors to connect.</option>'}}
+async function loadConnectors(){const box=document.getElementById('connCatalog');if(!box)return;
+ try{const [cat,me]=window._cat&&window._me?[window._cat,window._me]:
+   await Promise.all([fetch('/api/connectors').then(r=>r.json()),fetch('/api/me').then(r=>r.json())]);
+  window._cat=cat;window._me=me;
+  const cb=document.getElementById('connectBtn'),db=document.getElementById('disconnectBtn');
+  if(cb)cb.style.display=me.user?'none':'';if(db)db.style.display=me.user?'':'none';
+  document.getElementById('meStatus').textContent=me.user?('Connected as '+me.user+' · your repos, your session')
+   :(me.oauth_configured?'Not connected. Connect GitHub for your own repos.':'Per-user OAuth setup required by owner. Org connector is owner-only, never shared.');
+  const draw=q=>{box.innerHTML=cat.connectors.filter(c=>!q||(c.name+' '+c.provider).toLowerCase().includes(q))
+   .map(c=>`<div class="conn"><div><b>${esc(c.name||c.provider)}</b><span>${c.connected?'Connected'+(c.account?' · '+esc(c.account):''):esc(c.auth_kind||'')}</span></div>${c.setup_url?`<a class="btn" href="${esc(c.setup_url)}" target="_blank" rel="noopener">${c.connected?'Manage':'Connect'}</a>`:''}</div>`).join('')};
+  draw('');const inp=document.getElementById('connSearch');inp.oninput=()=>draw(inp.value.trim().toLowerCase());
+ }catch(e){box.textContent='Catalog unavailable: '+e.message}}
+addEventListener('hashchange',()=>loadState().then(route));
+addEventListener('popstate',()=>loadState().then(route));
+document.querySelectorAll('#dots a').forEach(a=>a.addEventListener('click',e=>{
+ e.preventDefault();goTo(a.getAttribute('href').slice(1))}));
+loadState().then(()=>{route();
+ if(currentView()==='overview'&&!sessionStorage.spriteopsGreeted){
+  sessionStorage.spriteopsGreeted='1';
+  const ph=DATA.phase&&DATA.phase.name,last=DATA.runs&&DATA.runs[0];
+  showStatus(ph==='sleeping'
+   ?'She is sleeping to zero. Talk to her or Manual Wake, she remembers this session.'
+   :'She is '+ph+'. '+(last?last.summary:'No runs yet.'),ph==='sleeping'?'working':'success')}});
+
+/* ===== CONSOLIDATED DESIGN layer: regroup real cards, keep every control ===== */
+const SHORT_TITLES={overview:'Overview',watchlist:'Watchlist',runs:'Runs',digest:'Digest',artifacts:'Artifacts',connectors:'Connectors',settings:'Settings'};
+function el(tag,cls,html){const e=document.createElement(tag);if(cls)e.className=cls;if(html!=null)e.innerHTML=html;return e}
+function cardTitle(c){const h=c.querySelector(':scope>h3');return h?h.textContent.trim():''}
+function makeMenu(card){
+ const secs=[...card.querySelectorAll('.btn:not(.primary)')].filter(b=>!b.closest('.menu-pop'));
+ if(!secs.length)return null;
+ const wrap=el('div','menu-wrap');const btn=el('button','menu-btn','⋯');btn.title='More actions';btn.setAttribute('aria-label','More actions');
+ const pop=el('div','menu-pop');secs.forEach(b=>pop.appendChild(b));
+ btn.onclick=e=>{e.stopPropagation();document.querySelectorAll('.menu-pop.open').forEach(p=>{if(p!==pop)p.classList.remove('open')});pop.classList.toggle('open')};
+ pop.addEventListener('click',()=>pop.classList.remove('open'));
+ wrap.append(btn,pop);return wrap}
+document.addEventListener('click',()=>document.querySelectorAll('.menu-pop.open').forEach(p=>p.classList.remove('open')));
+function tabCard(panels){ /* panels: [{label,node}] -> one consolidated card */
+ const card=el('div','card consolidated');
+ const bar=el('div','tabbar');const tabs=el('div','tabs');
+ const bodies=panels.map((p,i)=>{const d=el('div','tab-panel');d.appendChild(p.node);d.style.display=i?'none':'';return d});
+ panels.forEach((p,i)=>{const b=el('button',i?'':'on',esc(p.label));b.type='button';
+  b.onclick=()=>{tabs.querySelectorAll('button').forEach((x,j)=>x.classList.toggle('on',j===i));
+   bodies.forEach((d,j)=>d.style.display=j===i?'':'none')};tabs.appendChild(b)});
+ bar.appendChild(tabs);card.appendChild(bar);bodies.forEach(d=>card.appendChild(d));
+ const menu=makeMenu(card);if(menu)bar.appendChild(menu);
+ return card}
+function detailCard(title,nodes){const card=el('div','card consolidated');
+ card.appendChild(el('h3','',esc(title)));
+ nodes.forEach(n=>{if(n.classList&&n.classList.contains('card')){const d=el('div','exp-inner');d.appendChild(n);card.appendChild(d)}else card.appendChild(n)});
+ const menu=makeMenu(card);if(menu){const bar=el('div','tabbar');bar.appendChild(menu);card.insertBefore(bar,card.firstChild)}
+ return card}
+function expander(label,node){const d=el('details','exp');const s=el('summary','',esc(label));
+ const inner=el('div','exp-inner');inner.appendChild(node);d.append(s,inner);return d}
+function flyCard(){
+ /* Real Fly controls (flySection) — the old placeholder card called
+    /api/fly/<action> (e.g. /api/fly/start), which the server never had,
+    so every button 404'd "not found". Actions go through
+    POST /api/fly/action via the flyAction defined with flySection. */
+ const card=el('div','consolidated');card.id='flyBox';
+ card.innerHTML=flySection();
+ bindFly(card);
+ return card}
+function consolidate(name){
+ document.getElementById('pageTitle').textContent=SHORT_TITLES[name]||name;
+ const NAV_ICONS={Overview:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/>',Watchlist:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',Runs:'<path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09Z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2Z"/>',Digest:'<path d="M4 22h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-4 0V9"/><path d="M18 14h-8M15 18h-5M10 6h8v4h-8V6Z"/>',Artifacts:'<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/>',Connectors:'<path d="M12 22v-5"/><path d="M9 2v6"/><path d="M15 2v6"/><path d="M5 8h14v3a7 7 0 0 1-14 0Z"/>',Settings:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/>'};
+ document.querySelectorAll('#dots a').forEach(a=>{a.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true">'+(NAV_ICONS[a.title]||'')+'</svg>'+esc(a.title)});
+ /* header stats (overview) replace Metrics card + strip */
+ let stats=document.querySelector('.head-stats');
+ if(name==='overview'){
+  if(!stats){stats=el('div','head-stats');document.querySelector('.head').appendChild(stats)}
+  const last=DATA.runs&&DATA.runs[0]?new Date(DATA.runs[0].ts*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'—';
+  stats.innerHTML=`<span><small>Runs</small><b>${totals().runs}</b></span><span><small>Artifacts</small><b>${totals().artifacts}</b></span><span><small>Disk</small><b>${fmtBytes(totals().disk_bytes)}</b></span><span><small>Last run</small><b>${last}</b></span>`;
+  stats.style.display='';
+ }else if(stats)stats.style.display='none';
+ const grid=app.querySelector('.grid');if(!grid)return;
+ /* flatten columns, keep card nodes (and their bound handlers) */
+ const cards=[...grid.querySelectorAll(':scope>.col>.card')];
+ const talk=document.getElementById('talkCard');
+ if(name!=='overview'&&talk&&talk.parentElement!==app.parentElement)app.after(talk);
+ const byTitle=t=>cards.find(c=>cardTitle(c).toLowerCase().includes(t));
+ let left=null,right=null;
+ if(name==='overview'){
+  const auto=byTitle('active automations'),logsC=byTitle('live agent logs');
+  if(auto&&!auto.querySelector('.timeline')){
+   const ago=t=>{const d=Math.max(0,Date.now()/1000-t);return d<60?Math.round(d)+'s ago':d<3600?Math.round(d/60)+'m ago':d<86400?Math.round(d/3600)+'h ago':Math.round(d/86400)+'d ago'};
+   const rows=[];
+   const ph=(DATA.phase||{}).name;
+   if(['waking','searching','running','repro','writing','talking'].includes(ph))
+    rows.push(`<div class="run"><i></i><b>${esc(phaseLabel())}</b><small>running · ${esc((DATA.phase||{}).detail||'')}</small></div>`);
+   (DATA.runs||[]).slice(0,3-rows.length).forEach(r=>{
+    const bad=/FAILED|exit [^0]/.test(r.summary||'');
+    rows.push(`<div class="${bad?'bad':'ok'}"><i></i><b>${esc(r.summary)}</b><small>${bad?'failed':'live'}, ${ago(r.ts)} · ${esc(fmtTs(r.ts))}</small></div>`)});
+   if(!rows.length)rows.push('<div class="run"><i></i><b>No runs yet</b><small>Manual Wake runs a real watch</small></div>');
+   const tl=el('div','timeline',`<div class="mono">Latest runs</div><div class="tl">${rows.join('')}</div>`);
+   const h=auto.querySelector(':scope>h3');h?h.after(tl):auto.prepend(tl);
+  }
+  left=tabCard([{label:'Activity',node:auto},{label:'Logs',node:logsC}]);
+  /* logs tab panel keeps .logs-card for maximized chat; unhide it there via CSS */
+  right=talk;
+ }else if(name==='watchlist'){
+  left=byTitle('watched repos');
+  right=detailCard('Selected repo',[byTitle('snapshot diff'),expander('Wake triggers',byTitle('wake triggers'))]);
+ }else if(name==='runs'){
+  left=tabCard([{label:'History',node:byTitle('run history')},{label:'Sandbox',node:byTitle('reproduction')},{label:'Phases',node:byTitle('wake phases')}]);
+  right=detailCard('This run',[el('div','',`<div class="kv"><span>Phase</span><b>${esc(phaseLabel())}</b></div><div class="kv"><span>Isolation</span><b>Scrubbed env · hard timeout</b></div><div class="kv"><span>Patch drafts</span><b>Review first, never auto-applied</b></div>`)]);
+ }else if(name==='digest'){
+  left=tabCard([{label:'Digest',node:byTitle('latest digest')},{label:'Draft thread',node:byTitle('draft thread')}]);
+  right=detailCard('Approval',[byTitle('digest details')]);
+ }else if(name==='artifacts'){
+  left=byTitle('saved artifacts');
+  right=detailCard('Preview',[byTitle('latest artifact'),expander('Storage',byTitle('storage'))]);
+ }else if(name==='connectors'){
+  const flow=byTitle('connector flow builder');
+  /* destinations / approvals / logs become expanders inside the flow card */
+  if(flow){[...flow.querySelectorAll(':scope>h3')].slice(1).forEach(h=>{
+    const nodes=[];let n=h.nextSibling;
+    while(n&&!(n.nodeType===1&&n.tagName==='H3')){const next=n.nextSibling;nodes.push(n);n=next}
+    const inner=el('div','');nodes.forEach(x=>inner.appendChild(x));
+    flow.insertBefore(expander(h.textContent.trim(),inner),h);h.remove()})}
+  left=flow;
+  right=detailCard('Account',[byTitle('your github'),expander('Connector policy',byTitle('connector policy')),expander('All connectors',byTitle('connector catalog'))]);
+ }else if(name==='settings'){
+  const hack=byTitle('hackathon follow-up');
+  left=detailCard('Agent',[byTitle('guardrails'),expander('Hackathon follow-up',hack),expander('Session & privacy',byTitle('session'))]);
+  right=flyCard();
+ }
+ grid.innerHTML='';
+ if(left)grid.appendChild(left);
+ if(right)grid.appendChild(right);
+ /* secondary buttons on single (non-tabbed) cards go into ⋯ */
+ grid.querySelectorAll(':scope>.card').forEach(c=>{
+  if(c.querySelector('.menu-wrap'))return;
+  const menu=makeMenu(c);if(!menu)return;
+  const bar=el('div','tabbar');bar.appendChild(menu);
+  const h=c.querySelector(':scope>h3');
+  if(h){bar.insertBefore(h,menu)}cardPrepend(c,bar)});
+ function cardPrepend(c,bar){c.insertBefore(bar,c.firstChild)}
+}
+</script></body></html>
