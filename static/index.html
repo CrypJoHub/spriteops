@@ -2656,7 +2656,7 @@ function renderSandboxes(d){
    return `<div class="sbx-agent">
     <div class="sbx-agent-head"><b>${esc(a.name)}</b><span class="sbx-pill ${esc(a.status)}">${esc(a.status.replace('_',' '))}</span></div>
     <p class="sbx-line"><b>Task:</b> ${esc(a.task)}</p>
-    <p class="sbx-line"><b>Harness:</b> ${esc(a.resource_name?('SpriteOps harness · '+a.resource_name):'SpriteOps harness · not created yet')}</p>
+    <p class="sbx-line"><b>Harness:</b> ${esc(a.resource_name?('Coding harness · '+a.resource_name):'Coding harness · not created yet')}</p>
     <p class="sbx-line"><b>Repo:</b> ${esc(run.repo)} · ${esc(a.branch)}</p>
     <p class="sbx-line"><b>Account:</b> ${esc(a.account_state)}</p>
     <p class="sbx-line"><b>Budget:</b> $${Number(a.spent_usd||0).toFixed(2)} / $${perCap.toFixed(2)} · <b>TTL:</b> ${esc(ttlLeft)}</p>
@@ -2683,7 +2683,7 @@ function renderSandboxes(d){
    <p class="sbx-plan-title">Plan · ${run.count} subagent${run.count===1?'':'s'} in parallel · ${esc(run.status.replace('_',' '))}</p>
    <ul class="sbx-plan-list">
     <li>${run.agents.map(a=>`<b>${esc(a.name.split(' · ')[0].replace('Sandbox ',''))}</b> ${esc(a.name.split(' · ').slice(1).join(' · '))} on <b>${esc(a.branch)}</b>`).join(' · ')}</li>
-    <li>Each forks the clean platform harness into its own ephemeral sandbox; harness inside, parent only orchestrates.</li>
+    <li>Each forks the clean platform coding harness into its own ephemeral sandbox; free brain writes the patch inside, parent only orchestrates. Public or user-authorized accessible repo only; no push/PR.</li>
     <li>Accounts are scoped OAuth/vault grants per user — local sessions/cookies are never copied into a sandbox.</li>
    </ul>
    <p class="sbx-meta">${esc(run.repo)} · TTL ${run.ttl_minutes} min (${esc(ttlLeft)}) · cap $${Number(run.budget_usd).toFixed(2)} · est $${Number(run.estimate_usd).toFixed(4)} · spent $${Number(run.spent_usd||0).toFixed(4)}</p>
@@ -2696,12 +2696,12 @@ function renderSandboxes(d){
    </div>
    ${(run.audit||[]).length?`<p class="sbx-meta">Audit: ${esc(run.audit.map(a=>a.action).join(' → '))}</p>`:''}
   </div>${agents}`}).join('');
- box.innerHTML=`<p class="sbx-intro">Ask for a coding task. SpriteOps plans it, you approve caps and TTL, then subagents spin up in ephemeral Fly sandboxes with the harness inside, stream results back, merge-review, and delete themselves. You are <b>${esc(acting)}</b>${cap.workspace_role?' · workspace '+esc(cap.workspace_role):''}${preview!==acting?` · previewing <b>${esc(preview)}</b>`:''}.</p>
+ box.innerHTML=`<p class="sbx-intro">Ask for a coding task. SpriteOps plans it, you approve caps and TTL, then subagents spin up in ephemeral Fly sandboxes where a free-brain coding harness writes a bounded patch, runs tests, streams the real diff back for merge-review, and deletes itself. Free brain is rate-limited; failure is honest blocked, never a fake patch. You are <b>${esc(acting)}</b>${cap.workspace_role?' · workspace '+esc(cap.workspace_role):''}${preview!==acting?` · previewing <b>${esc(preview)}</b>`:''}.</p>
  ${blockers}${form}${runs||`<div class="sbx-planbox">
    <p class="sbx-plan-title">Plan · awaiting task</p>
    <ul class="sbx-plan-list">
     <li>${realAnon?'Sign in, then plan a coding task — it splits across Sandbox A/B/C on their own branches.':pAnon?'Anonymous preview is read-only — switch to Member or Owner, then plan a coding task.':'Plan a coding task above — it splits across Sandbox A/B/C on their own branches.'}</li>
-    <li>Each forks the clean platform harness into its own ephemeral sandbox; harness inside, parent only orchestrates.</li>
+    <li>Each forks the clean platform coding harness into its own ephemeral sandbox; free brain writes the patch inside, parent only orchestrates. Public or user-authorized accessible repo only; no push/PR.</li>
     <li>Accounts are scoped OAuth/vault grants per user — local sessions/cookies are never copied into a sandbox.</li>
    </ul>
    ${controls}
