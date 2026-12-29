@@ -238,9 +238,9 @@ class H(BaseHTTPRequestHandler):
             qs = urllib.parse.parse_qs(urlparse(self.path).query)
             repo_q = (qs.get("repo") or [""])[0]
             if actor["role"] == "owner":
-                rows = core.state()["hackathons"]
+                rows = core.state(actor)["hackathons"]
             elif actor["role"] == "anonymous":
-                rows = [h for h in core.state()["hackathons"]
+                rows = [h for h in core.state(actor)["hackathons"]
                         if (h.get("repo") or "").lower()
                         == core.SPRITEOPS_REPO.lower()]
             else:
@@ -422,8 +422,8 @@ class H(BaseHTTPRequestHandler):
                                         "configured": flycontrol.configured(), "owner_only": True})
             qs = urllib.parse.parse_qs(urlparse(self.path).query)
             return self._send(200, flycontrol.overview((qs.get("period") or ["month"])[0]))
-        if path == "/api/state": return self._send(200, core.state())
-        if path == "/api/activity": return self._send(200, core.activity_feed())
+        if path == "/api/state": return self._send(200, core.state(self._actor()))
+        if path == "/api/activity": return self._send(200, core.activity_feed(actor=self._actor()))
         if path == "/api/brain": return self._send(200, core.brain_status())
         if path.startswith("/builds/"):
             rel = path[len("/builds/"):] or ""

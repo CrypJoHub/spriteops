@@ -99,16 +99,21 @@ def log_activity(kind, detail="", status="done"):
     except Exception: pass
     log_event(kind, detail)
 
-def activity_feed(limit=50):
+def activity_feed(limit=50, actor=None):
     try: auto_stop_due()  # TTL enforcement on wake/read, sprite sleeps otherwise
     except Exception: pass
     try:
         from . import sandboxes as _sbx
         _sbx.reap_due()  # sandbox TTL/budget hard-stop on read
     except Exception: pass
-    c=db(); rows=[dict(r) for r in c.execute(
-        "SELECT * FROM activity ORDER BY id DESC LIMIT ?",(limit,)).fetchall()]
-    builds=[dict(r) for r in c.execute("SELECT * FROM builds ORDER BY id DESC LIMIT 20").fetchall()]
+    role=(actor or {}).get("role") if actor else "owner"
+    c=db()
+    if role=="owner":
+        rows=[dict(r) for r in c.execute(
+            "SELECT * FROM activity ORDER BY id DESC LIMIT ?",(limit,)).fetchall()]
+        builds=[dict(r) for r in c.execute("SELECT * FROM builds ORDER BY id DESC LIMIT 20").fetchall()]
+    else:
+        rows=[]; builds=[]
     c.close()
     for b in builds:
         try: b["plan"]=json.loads(b["plan"] or "{}")
@@ -134,6 +139,36 @@ def _add_llm_spend(cost):
     if not cost: return
     c=db(); c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('llm_spend_usd',?)",
                       (str(_llm_spend()+cost),)); c.commit(); c.close()
+
+def fmt_usd(v):
+    if v is None: return "unavailable"
+    v=float(v)
+    if v == 0: return "$0.0000"
+    if abs(v) < 0.01: return f"${v:.4f}"
+    return f"${v:.2f}"
+
+
+def spend_summary(actor=None):
+    """Source-labelled spend. Fly month billing is not readable
+    in-Sprite, so unavailable -- never a fake $0.00."""
+    role=(actor or {}).get("role") or "anonymous"
+    sandbox=None
+    if actor and role != "anonymous":
+        try:
+            from . import sandboxes as _sbx
+            sandbox=_sbx.spend_total(actor)
+        except Exception:
+            sandbox=None
+    model=_llm_spend() if role=="owner" else None
+    return {"role":role,
+            "model_usd":model,"model_label":"Model/builder spend",
+            "sandbox_usd":sandbox,"sandbox_label":"Sandbox metered spend",
+            "fly_month_usd":None,"fly_month_label":"Fly usage this month",
+            "fly_month_note":"Fly dashboard (not readable in-Sprite)",
+            "note":("Sub-cent sandbox metering is shown to 4 decimals; "
+                    "Fly month usage is separate and unavailable here, "
+                    "not zero.")}
+
 
 def set_phase(name, detail="", repo=None):
     _load_phase()
@@ -309,47 +344,77 @@ def draft_patch(title, before, after):
     body = f"# Patch draft: {title}\nStatus: DRAFT, not applied. Human review required.\n\n```diff\n{diff}```\n"
     return {"diff": diff, "artifact": save_artifact("patch-draft", title, body, log=True)}
 
-def state():
+def state(actor=None):
+    """Actor-scoped live state. Owner/internal: global. Member: own
+    workspace only. Anonymous: public SpriteOps product only.
+    Private surfaces are empty/unavailable, never owner data."""
     try: auto_stop_due()
     except Exception: pass
-    c = db()
-    q = lambda s: [dict(r) for r in c.execute(s).fetchall()]
-    one = lambda s: c.execute(s).fetchone()[0]
-    # One-time labelled backfill: runs that predate the events table.
-    if not c.execute("SELECT 1 FROM meta WHERE key='events_backfilled_v2'").fetchone():
-        first = c.execute("SELECT MIN(ts) FROM events").fetchone()[0]
+    role=(actor or {}).get("role") if actor else "owner"
+    ws=(actor or {}).get("workspace_id")
+    c=db(); q=lambda sql,args=(): [dict(r) for r in c.execute(sql,args).fetchall()]
+    if role=="owner" and not c.execute("SELECT 1 FROM meta WHERE key='events_backfilled_v2'").fetchone():
+        first=c.execute("SELECT MIN(ts) FROM events").fetchone()[0]
         for r in q("SELECT * FROM runs ORDER BY id"):
-            if first is None or r["ts"] < first - 1:
-                repo = r["summary"].split(":")[0] if "/" in r["summary"].split(":")[0] else None
+            if first is None or r["ts"] < first-1:
+                repo=r["summary"].split(":")[0] if "/" in r["summary"].split(":")[0] else None
                 c.execute("INSERT INTO events(ts,kind,detail,repo) VALUES(?,?,?,?)",
-                          (r["ts"], r["source"], r["summary"] + " (backfilled from run history)", repo))
-        c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('events_backfilled_v2','1')")
-        c.commit()
-    snaps = []
-    for r in q("SELECT id,ts,repo,payload,digest FROM snapshots ORDER BY id DESC LIMIT 5"):
-        try: items = json.loads(r.pop("payload") or "[]")
-        except Exception: items = []
-        r["open_count"] = sum(1 for i in items if i.get("state") == "open")
-        r["total_count"] = len(items); snaps.append(r)
-    disk = 0
-    for f in DATA.rglob("*"):
-        try:
-            if f.is_file(): disk += f.stat().st_size
-        except OSError: pass
-    out = {"mode": connector_mode(), "phase": phase(), "server_time": time.time(),
-           "watchlist": q("SELECT * FROM watchlist ORDER BY added"),
-           "runs": q("SELECT * FROM runs ORDER BY id DESC LIMIT 20"),
-           "artifacts": q("SELECT id,ts,kind,title,path,body FROM artifacts ORDER BY id DESC LIMIT 30"),
-           "snapshots": snaps,
-           "events": q("SELECT * FROM events ORDER BY ts DESC, id DESC LIMIT 30"),
-           "events_since": c.execute("SELECT MIN(ts) FROM events").fetchone()[0],
-           "totals": {"runs": one("SELECT COUNT(*) FROM runs"),
-                      "artifacts": one("SELECT COUNT(*) FROM artifacts"),
-                      "snapshots": one("SELECT COUNT(*) FROM snapshots"),
-                      "events": one("SELECT COUNT(*) FROM events"),
-                      "disk_bytes": disk},
-           "hackathons": [hackathon_row(r) for r in q("SELECT * FROM hackathons ORDER BY updated DESC")],
-           "flow": flow_state(), "activity": q("SELECT * FROM activity ORDER BY id DESC LIMIT 30"), "builds": q("SELECT id,ts,name,status,auto_stop_at,url FROM builds ORDER BY id DESC LIMIT 10")}
+                          (r["ts"],r["source"],r["summary"]+" (backfilled from run history)",repo))
+        c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('events_backfilled_v2','1')"); c.commit()
+    if role=="owner":
+        watch=q("SELECT * FROM watchlist ORDER BY added")
+        repos=None
+    elif role=="member" and ws:
+        watch=q("SELECT repo,added FROM workspace_watchlist WHERE workspace_id=? ORDER BY added",(ws,))
+        repos={w["repo"] for w in watch}
+    elif role=="member":
+        watch=[]; repos=set()
+    else:
+        watch=[{"repo":"CrypJoHub/spriteops","added":None,"public":True}]
+        repos={"CrypJoHub/spriteops"}
+    snaps=[]
+    for r in q("SELECT id,ts,repo,payload,digest FROM snapshots ORDER BY id DESC LIMIT 50"):
+        if repos is not None and r["repo"] not in repos: continue
+        try: items=json.loads(r.pop("payload") or "[]")
+        except Exception: items=[]
+        r["open_count"]=sum(1 for i in items if i.get("state")=="open")
+        r["total_count"]=len(items); r["source"]="watch scan snapshot"
+        snaps.append(r)
+        if len(snaps)>=5: break
+    if role=="owner":
+        runs=q("SELECT * FROM runs ORDER BY id DESC LIMIT 20")
+        artifacts=q("SELECT id,ts,kind,title,path,body FROM artifacts ORDER BY id DESC LIMIT 30")
+        events=q("SELECT * FROM events ORDER BY ts DESC,id DESC LIMIT 30")
+        activity=q("SELECT * FROM activity ORDER BY id DESC LIMIT 30")
+        builds=q("SELECT id,ts,name,status,auto_stop_at,url FROM builds ORDER BY id DESC LIMIT 10")
+        hack=[hackathon_row(r) for r in q("SELECT * FROM hackathons ORDER BY updated DESC")]
+        flow=flow_state(); disk=sum(f.stat().st_size for f in DATA.rglob("*") if f.is_file())
+        totals={"runs":c.execute("SELECT COUNT(*) FROM runs").fetchone()[0],
+                "artifacts":c.execute("SELECT COUNT(*) FROM artifacts").fetchone()[0],
+                "snapshots":c.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0],
+                "events":c.execute("SELECT COUNT(*) FROM events").fetchone()[0],
+                "disk_bytes":disk}
+    else:
+        runs=[]; artifacts=[]; events=[]; activity=[]; builds=[]
+        if role=="member" and ws:
+            hack=workspace_hackathon_rows(ws)
+        elif role=="anonymous":
+            hack=[hackathon_row(r) for r in q("SELECT * FROM hackathons WHERE lower(repo)=lower(?)",("CrypJoHub/spriteops",))]
+        else: hack=[]
+        flow={"flow":{"enabled":False,"destinations":[],"repo":None},
+              "destinations":[],"flow_runs":[],"dispatches":[],
+              "unavailable":"Owner connector flow is not visible to this workspace."}
+        totals={"runs":0,"artifacts":0,"snapshots":len(snaps),"events":0,"disk_bytes":None}
+    out={"mode":connector_mode(),"phase":phase(),"server_time":time.time(),
+         "role":role,"scope":"global" if role=="owner" else ("workspace" if role=="member" else "public"),
+         "watchlist":watch,"runs":runs,"artifacts":artifacts,"snapshots":snaps,
+         "events":events,"events_since":min([e["ts"] for e in events],default=None),
+         "totals":totals,"hackathons":hack,"spend":spend_summary(actor),
+         "brain":brain_status(),"build_budget_usd":_builder.budget_usd(),
+         "webhook_configured":bool(os.environ.get("SPRITEOPS_WEBHOOK_SECRET")),
+         "sources":{"watchlist":"workspace" if role=="member" else ("public product" if role=="anonymous" else "owner global"),
+                    "snapshots":"watch scan snapshot","spend":"model/sandbox/Fly labelled separately"},
+         "flow":flow,"activity":activity,"builds":builds}
     c.close(); return out
 
 def add_watch(repo):
@@ -1848,7 +1913,14 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
         return done("Opening the Digest page with the latest digest and draft thread.", [nav("digest")])
     if re.search(r"\bidle\b", q) or (re.search(r"\b(cost|usage|spend|bill|price)\b", q)
             and re.search(r"\b(you|your|sprite|spriteops|fly|this|running)\b", q)):
-        return done("Idle cost is zero while I sleep to zero. Live usage and the spend cap live in the Fly dashboard, I can't read them from inside the Sprite.")
+        _actor=_sandbox_actor(user, actor_role, identity, scope)
+        _sp=spend_summary(_actor)
+        return done("Idle cost is zero while I sleep to zero. "
+                    f"Model/builder spend: {fmt_usd(_sp['model_usd'])}. "
+                    f"Sandbox metered spend: {fmt_usd(_sp['sandbox_usd'])} "
+                    "(sub-cent shown to 4 decimals). Fly usage this "
+                    "month: unavailable in-Sprite, check the Fly "
+                    "dashboard -- unavailable is not $0.00.")
     if re.search(r"\b(watchlist|watching|which repo)\b", q):
         if can_global:
             wl = ", ".join(w["repo"] for w in st["watchlist"]) or repo
@@ -2070,7 +2142,7 @@ def _run_tool(name, args, user=None, actor_role=None, scope=None):
         elif name=="brain_status": r=brain_status()
         elif name=="plan_build": r=plan_build(args["request"],user,actor_role=actor_role)
         elif name=="execute_build": r=execute_build(args["request"],args.get("files") or {},user,actor_role=actor_role)
-        elif name=="activity_feed": r=activity_feed(30)
+        elif name=="activity_feed": r=activity_feed(30, actor={"role":actor_role or "owner","scope":scope})
         elif name in ("sandbox_status", "sandbox_plan"):
             from . import sandboxes as _sbx
             _actor = _sandbox_actor(user, actor_role,

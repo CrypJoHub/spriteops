@@ -969,6 +969,19 @@ def reap_due(now=None):
     return reaped
 
 
+def spend_total(actor):
+    """Metered sandbox spend visible to actor; None when unavailable."""
+    if not actor or actor.get("role") == "anonymous" or not actor.get("scope"):
+        return None
+    c = _db()
+    rows = [dict(r) for r in c.execute(
+        "SELECT * FROM sandbox_runs").fetchall()]
+    c.close()
+    total = sum(float(r.get("spent_usd") or 0)
+                for r in rows if _visible(actor, r))
+    return round(float(total), 6)
+
+
 def payload(actor, run_id=None):
     try:
         reap_due()
