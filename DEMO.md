@@ -6,12 +6,16 @@
 3. **Persist (0:30)** — scroll run history + artifacts. "Snapshot, digest and
    draft thread are on the persistent disk. Wake it again —" click again,
    "no changes since last wake. It diffs, it doesn't spam."
-4. **Repro sandbox (0:50)** — run the failing repro. Exit code + output saved
+4. **Ephemeral subagents (0:40)** — Runs → Sandboxes: plan a task into
+   parallel subagents. Show the approval gate, caps/TTL/budget and the honest
+   blocked state ($0 spend budget, no harness checkpoint yet) — "she plans
+   and gates real Fly sandboxes, and refuses to fake a spawn or spend."
+5. **Repro sandbox (0:55)** — run the failing repro. Exit code + output saved
    as artifact. "Scrubbed env. No secrets in the VM — connector keys live
    with Fly, injected by the gateway."
-5. **Sweater toggle (1:05)** — click 🧦 Sweater Mode. Marquee, chime, receipt.
+6. **Sweater toggle (1:10)** — click 🧦 Sweater Mode. Marquee, chime, receipt.
    "Same engine, same state. The sweater is a skin." Toggle back to Executive.
-6. **Sleep (1:20)** — close tab. "Back to sleep until the next webhook."
+7. **Sleep (1:25)** — close tab. "Back to sleep until the next webhook."
 
 Submission: code link + this demo + one sentence — "SpriteOps is a persistent
 repo watcher that wakes on a Sprite, diffs your issues/PRs via a connector,

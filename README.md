@@ -91,6 +91,38 @@ public repo sync is pending instead of claiming zero changes. Anonymous
 visitors get public-repo facts only; members use their own GitHub; the owner
 connector is never used for another user.
 
+## Ephemeral subagent sandboxes
+
+Runs → Sandboxes plans a coding task into up to 3 parallel subagents, each
+assigned a repo, branch (`sbx/<slug>`) and slice of the task. Viewer/member
+requests wait for workspace admin/owner approval; anonymous is read-only.
+Approval re-checks every guardrail before anything spins up: max 3
+concurrent, TTL 15/30/60 minutes with auto-stop/delete, per-run budget cap
+($0.50/$1/$2) with hard-stop metering, Agent Plan caps and prepaid credit
+with a $1 reserve. Spawn forks a **dedicated clean harness Sprite
+checkpoint** with an ephemeral disk (or runs a harness Machine image) — the
+parent SpriteOps Sprite is never forked, because a fork copies services and
+config and could carry owner secrets. The harness runs inside the sandbox;
+logs, results, diffs and artifacts stream back to the parent. Pause/resume,
+stop/delete, retry and diff collection are real controls. Merge review saves
+a review artifact; approving a merge never auto-merges or pushes.
+
+Accounts: only scoped, short-lived OAuth/vault grant references are passed
+to a sandbox — local subscription sessions, cookies and tokens are never
+copied into sandbox disk, logs or UI, and secret-shaped env keys are
+refused. An unconnected provider is an honest blocked/fallback state, not a
+fake connection.
+
+What blocks an actual paid spawn today: the owner build budget
+(`SPRITEOPS_BUILD_BUDGET_USD`) is $0 and no clean harness checkpoint
+(`SPRITEOPS_SANDBOX_HARNESS_SPRITE` + `SPRITEOPS_SANDBOX_HARNESS_CHECKPOINT`,
+or `FLY_API_TOKEN` + `SPRITEOPS_SANDBOX_MACHINE_IMAGE`) is configured, so an
+approved plan lands in a real `blocked` state naming the exact next step
+instead of simulating a running sandbox. Raising the budget is an explicit
+owner spend decision; the agent never pays or adds a card. Ask/Talk:
+"spawn subagents to fix X in sandboxes", "sandbox status", "stop the
+sandboxes". API: `GET/POST /api/sandboxes`.
+
 ## API
 Route lock-down: anonymous visitors are read-only (demo state + chat
 ask; ask cannot mutate global state or use the owner's connector).
