@@ -1961,7 +1961,7 @@ function bindActs(root){root.querySelectorAll('[data-act]').forEach(el=>el.oncli
  else if(act==='sleepnow'){goSleepNow();return;clearTimeout(awakeTimer);try{await fetch('/api/sleep',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});await loadState();route();setState('sleeping');showStatus('Sleep Now — success. She is sleeping, idle cost zero.','success')}catch(e){setState('error');showStatus('Sleep Now — failed: '+e.message,'failure')}}
  else if(act==='copy'){try{await navigator.clipboard.writeText(latestThread());el.textContent='Copied ✓';setState('awake');stayAwake();showStatus('Copy Thread — success. Draft thread is on your clipboard.','success')}catch(e){setState('error');showStatus('Copy Thread — failed. Clipboard blocked by browser.','failure')}}
  else if(act==='open'){showStatus('Open Latest — showing latest digest.','success');goTo('digest')}
- else if(act==='add'){const inp=document.getElementById('repoInput');const r=(inp&&inp.value||'').trim();setSelectedRepo(r);if(!/^[\w.-]+\/[\w.-]+$/.test(r)){el.textContent='Use owner/name';setState('error');showStatus('Add Repo — failed. Use owner/name, like CrypJoHub/aegis-stream.','failure');return}setState('searching');try{const res=await fetch('/api/watchlist',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({repo:r})});const d=await res.json().catch(()=>({}));if(!res.ok)throw new Error(d.error||('server rejected it ('+res.status+')'));await loadState();route();setState('awake');stayAwake();showStatus('Add Repo — success. '+r+' is now watched.','success',{major:true})}catch(e){setState('error');showStatus('Add Repo — failed: '+e.message,'failure',{major:true})}}
+ else if(act==='add'){const inp=document.getElementById('repoInput');const r=(inp&&inp.value||'').trim();setSelectedRepo(r);if(!/^[\w.-]+\/[\w.-]+$/.test(r)){const _lbl=el.textContent;el.textContent='Use owner/name';setTimeout(()=>{el.textContent=_lbl},2500);setState('error');showStatus('Add Repo — failed. Use owner/name, like CrypJoHub/aegis-stream.','failure');return}setState('searching');try{const res=await fetch('/api/watchlist',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({repo:r})});const d=await res.json().catch(()=>({}));if(!res.ok)throw new Error(d.error||('server rejected it ('+res.status+')'));await loadState();route();setState('awake');stayAwake();showStatus('Add Repo — success. '+r+' is now watched.','success',{major:true})}catch(e){setState('error');showStatus('Add Repo — failed: '+e.message,'failure',{major:true})}}
  else if(act==='test'){setState('searching');try{const h=await (await fetch('/health')).json();DATA.mode=h.mode;await loadState();route();setState(h.mode==='sprites-connector'?'awake':'error');stayAwake();showStatus('Test Connector — '+(h.mode==='sprites-connector'?'success. GitHub connector live.':'result: mode is '+h.mode+'.'),h.mode==='sprites-connector'?'success':'failure')}catch(e){setState('error');showStatus('Test Connector — failed: '+e.message,'failure')}}
  else if(act==='connect'){showStatus('Connect GitHub — taking you to GitHub sign-in…','working');setTimeout(()=>{location.href='/auth/github'},450)}
  else if(act==='workos'){showStatus('Sign in with WorkOS — taking you to AuthKit…','working');setTimeout(()=>{location.href='/auth/workos'},450)}
@@ -2577,7 +2577,8 @@ async function sbxAct(action,extra,label){
  }catch(e){showStatus((label||'Sandboxes')+' — failed: '+e.message,'failure',{major:true})}}
 function renderSandboxes(d){
  const box=document.getElementById('sandboxPanel');if(!box)return;
- const cap=d.capability||{},role=cap.role||'anonymous';
+ const cap=d.capability||{},role=cap.role||'anonymous',pref=cap.preferences||{count:3,ttl_minutes:30,budget_usd:1,require_approval:true,editable:false};
+ const sel=(v,o)=>String(v)===String(o)?' selected':'';
  const blockers=(cap.spawn_blockers||[]).map(b=>`<p class="sbx-block">Blocked: ${esc(b)}</p>`).join('');
  const form=role==='anonymous'
   ?'<p style="font-size:13.5px;color:var(--mut)">Read-only. Sign in with WorkOS or connect GitHub to request ephemeral subagent sandboxes. Nothing runs for anonymous visitors.</p>'
@@ -2585,12 +2586,14 @@ function renderSandboxes(d){
     <textarea id="sbxTask" rows="3" placeholder="Coding task — comma-separated parts split across subagents" aria-label="Sandbox task"></textarea>
     <input id="sbxRepo" value="CrypJoHub/spriteops" aria-label="Repo">
     <div class="sbx-row">
-     <select id="sbxCount" aria-label="Sandboxes"><option value="2">2 sandboxes</option><option value="3" selected>3 sandboxes</option></select>
-     <select id="sbxTtl" aria-label="TTL"><option value="15">TTL 15 min</option><option value="30" selected>TTL 30 min</option><option value="60">TTL 60 min</option></select>
-     <select id="sbxBudget" aria-label="Budget cap"><option value="0.5">Cap $0.50</option><option value="1" selected>Cap $1</option><option value="2">Cap $2</option></select>
+     <select id="sbxCount" aria-label="Sandboxes"><option value="1"${sel(pref.count,1)}>1 sandbox</option><option value="2"${sel(pref.count,2)}>2 sandboxes</option><option value="3"${sel(pref.count,3)}>3 sandboxes</option></select>
+     <select id="sbxTtl" aria-label="TTL"><option value="15"${sel(pref.ttl_minutes,15)}>TTL 15 min</option><option value="30"${sel(pref.ttl_minutes,30)}>TTL 30 min</option><option value="60"${sel(pref.ttl_minutes,60)}>TTL 60 min</option></select>
+     <select id="sbxBudget" aria-label="Budget cap"><option value="0.5"${sel(pref.budget_usd,0.5)}>Cap $0.50</option><option value="1"${sel(pref.budget_usd,1)}>Cap $1</option><option value="2"${sel(pref.budget_usd,2)}>Cap $2</option></select>
+     <select id="sbxApproval" aria-label="Approval requirement"><option value="1"${pref.require_approval?' selected':''}>Approval required</option><option value="0"${pref.require_approval?'':' selected'}>No approval step</option></select>
     </div>
     <button class="btn primary" data-sbx="plan">${cap.can_approve?'Plan sandboxes':'Request sandboxes'}</button>
-    <p class="sbx-meta">Max 3 concurrent · TTL auto-stop/delete · budget hard-stop · harness inside each sandbox · diffs merge only after review. ${esc(cap.subscription_rule||'')}</p>
+    <button class="btn" data-sbx="save_preferences" ${pref.editable?'':'disabled title="Workspace admin/owner only"'}>Save as workspace defaults</button>
+    <p class="sbx-meta">Workspace preferences${pref.saved?' (saved)':' (defaults)'}: count, TTL, budget cap and approval are changeable here and prefill new plans. Account: ${esc(pref.account_state||'not connected')}. Clean harness template is platform-preconfigured (${cap.platform_harness_ready?'ready':'not ready yet'}); you never configure checkpoints or env. Max 3 concurrent · TTL auto-stop/delete · budget hard-stop · diffs merge only after review. ${esc(cap.subscription_rule||'')}</p>
    </div>`;
  const runs=(d.runs||[]).map(run=>{
   const agents=run.agents.map(a=>`<div class="sbx-agent">
@@ -2628,6 +2631,7 @@ function renderSandboxes(d){
  box.querySelectorAll('[data-sbx]').forEach(b=>b.onclick=()=>{
   const k=b.dataset.sbx,run=b.dataset.run,agent=b.dataset.agent;
   if(k==='plan')sbxAct('plan',{task:document.getElementById('sbxTask').value,repo:document.getElementById('sbxRepo').value,count:+document.getElementById('sbxCount').value,ttl_minutes:+document.getElementById('sbxTtl').value,budget_usd:+document.getElementById('sbxBudget').value},'Sandbox plan');
+  else if(k==='save_preferences')sbxAct('save_preferences',{count:+document.getElementById('sbxCount').value,ttl_minutes:+document.getElementById('sbxTtl').value,budget_usd:+document.getElementById('sbxBudget').value,require_approval:document.getElementById('sbxApproval').value==='1'},'Sandbox preferences saved');
   else sbxAct(k,{run_id:run,agent_id:agent},'Sandbox '+k.replace('_',' '));
  });
  const active=(d.runs||[]).some(r=>['running'].includes(r.status));
