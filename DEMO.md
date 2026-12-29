@@ -8,7 +8,7 @@
    "no changes since last wake. It diffs, it doesn't spam."
 4. **Ephemeral subagents (0:40)** — Runs → Sandboxes: plan a task into
    parallel subagents. Show the approval gate, caps/TTL/budget and the honest
-   blocked state ($0 spend budget, no harness checkpoint yet) — "she plans
+   blocked state ($0 approved spend, platform harness template not ready yet) — "she plans
    and gates real Fly sandboxes, and refuses to fake a spawn or spend."
 5. **Repro sandbox (0:55)** — run the failing repro. Exit code + output saved
    as artifact. "Scrubbed env. No secrets in the VM — connector keys live

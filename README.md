@@ -119,8 +119,7 @@ cap, approval requirement and account connection are per-workspace
 preferences, changeable and saved in the app (Runs > Sandboxes, admin/
 owner); new plans prefill from them. The harness template is platform-
 preconfigured by the operator — users never configure checkpoints or
-env. (Operator note: platform readiness is wired through the
-SPRITEOPS_SANDBOX_HARNESS_* / SPRITEOPS_BUILD_BUDGET_USD service env.)
+env.
 
 ## API
 Route lock-down: anonymous visitors are read-only (demo state + chat
@@ -130,10 +129,9 @@ TTS. Global watchlist/flows/hackathon edits, dispatch decisions, repro,
 build execution, sleep and Fly controls are owner-GitHub only.
 - `GET /` UI · `GET /api/state` · `GET /health`
 - `POST /api/watch {repo}` — one wake cycle (owner)
-- `POST /api/webhook` — GitHub webhook wake; requires
-  `SPRITEOPS_WEBHOOK_SECRET` set on the Sprite and used as the GitHub
-  webhook secret (`X-Hub-Signature-256`), or the same value in
-  `X-SpriteOps-Webhook-Secret`. Fails closed (503) until configured.
+- `POST /api/webhook` — GitHub webhook wake; requires the
+  operator-configured webhook secret (GitHub `X-Hub-Signature-256`).
+  Fails closed (503) until configured.
 - `POST /api/tick` — schedule wake, watch whole watchlist (owner)
 - `POST /api/watchlist {repo}` · `POST /api/repro {name,script}` (owner)
 - `POST /api/patch {title,before,after}` — draft only, human review (owner)
