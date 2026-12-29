@@ -787,9 +787,13 @@ body:not(.sweater-on) .head-stats>span.needs-stat{position:relative}
 .sbx-controls label{display:grid;gap:5px;font-size:12px;color:var(--mut)}
 .sbx-controls select{font:inherit;background:var(--surface,#fff);border:1px solid var(--line,#ddd);border-radius:999px;padding:9px 14px;color:inherit}
 .sbx-acting{display:grid;gap:5px;font-size:12px;color:var(--mut)}
-.sbx-rolepill{display:flex;background:var(--well,#f2f2f4);border-radius:999px;padding:3px}
-.sbx-rolepill button{border:0;background:none;font:inherit;padding:7px 14px;border-radius:999px;color:var(--mut)}
-.sbx-rolepill button.on{background:#fff;color:#2f7af5;box-shadow:0 1px 4px rgba(0,0,0,.12);font-weight:600}
+.sbx-rolepill{position:relative;display:flex;background:var(--well,#f2f2f4);border-radius:999px;padding:3px;min-width:min(320px,100%)}
+.sbx-rolepill .sbx-thumb{position:absolute;top:3px;bottom:3px;left:3px;width:calc((100% - 6px)/3);background:#fff;border-radius:999px;box-shadow:0 1px 4px rgba(0,0,0,.12);transition:transform .38s cubic-bezier(.22,1,.36,1);pointer-events:none}
+.sbx-rolepill button{position:relative;z-index:1;flex:1;border:0;background:none;font:inherit;padding:7px 14px;border-radius:999px;color:var(--mut);cursor:pointer;transition:color .25s}
+.sbx-rolepill button.on{color:#2f7af5;font-weight:600}
+.sbx-rolepill button:focus-visible{outline:2px solid #2f7af5;outline-offset:2px}
+@media(prefers-reduced-motion:reduce){.sbx-rolepill .sbx-thumb{transition:none}}
+body.sweater-on .sbx-rolepill .sbx-thumb{transition:none}
 .sbx-agent-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .sbx-pill{font-size:11px;padding:3px 9px;border-radius:999px;background:#eef6ee;color:#2e7d32}
 .sbx-pill.failed,.sbx-pill.blocked{background:#fdecec;color:#b42318}
@@ -2611,37 +2615,39 @@ async function sbxAct(action,extra,label){
  }catch(e){showStatus((label||'Sandboxes')+' — failed: '+e.message,'failure',{major:true})}}
 function renderSandboxes(d){
  const box=document.getElementById('sandboxPanel');if(!box)return;
+ window._sbxData=d;
+ const _fv={};['sbxTask','sbxRepo','sbxCount','sbxTtl','sbxBudget','sbxApproval'].forEach(id=>{const el=document.getElementById(id);if(el)_fv[id]=el.value});
  const cap=d.capability||{},role=cap.role||'anonymous',pref=cap.preferences||{count:3,ttl_minutes:30,budget_usd:1,require_approval:true,editable:false};
  const sel=(v,o)=>String(v)===String(o)?' selected':'';
  const blockerLine=list=>(list&&list.length)?`<p class="sbx-blockline"><b>Spawn blocked:</b> ${list.map(b=>esc(b)).join(' · ')}</p>`:'';
  const blockers=blockerLine(cap.spawn_blockers);
  const acting=role==='anonymous'?'Anonymous':(cap.can_approve?'Owner':'Member');
- const roleNote=role==='anonymous'?'Anonymous: read-only. Sign in with WorkOS or connect GitHub to request sandboxes. Nothing runs for anonymous visitors.'
-  :cap.can_approve?'Owner/admin: approve and spawn directly. Caps: max 3 sandboxes, TTL auto-stop/delete, budget hard-stop, audit logged.'
-  :'Member: request sent to workspace owner/admin. Nothing spins up until approved.';
+ const ROLES=['Anonymous','Member','Owner'];
+ if(!ROLES.includes(window._sbxPreview))window._sbxPreview=acting;
+ const preview=window._sbxPreview,previewIdx=ROLES.indexOf(preview);
+ const prevIdx=(window._sbxPrevIdx==null?previewIdx:window._sbxPrevIdx);window._sbxPrevIdx=null;
+ const pAnon=preview==='Anonymous',pMember=preview==='Member',pOwner=preview==='Owner';
+ const realAnon=role==='anonymous';
+ const canPlan=!pAnon&&!realAnon;
+ const canApproveUI=pOwner&&!!cap.can_approve;
+ const canActUI=!pAnon&&!realAnon;
+ const canSaveUI=!pAnon&&!!pref.editable;
+ const previewNote=preview===acting?'':` Previewing ${preview} — you are signed in as ${acting}; preview never grants extra permissions, the server still enforces your real role.`;
+ const roleNote=(pAnon?'Anonymous: read-only. Sign in with WorkOS or connect GitHub to request sandboxes. Nothing runs for anonymous visitors.'
+  :pOwner?'Owner/admin: approve and spawn directly. Caps: max 3 sandboxes, TTL auto-stop/delete, budget hard-stop, audit logged.'
+  :'Member: request sent to workspace owner/admin. Nothing spins up until approved.')+previewNote;
  const controls=`<div class="sbx-controls">
    <label>Sandboxes<select id="sbxCount" aria-label="Sandboxes"><option value="1"${sel(pref.count,1)}>1</option><option value="2"${sel(pref.count,2)}>2</option><option value="3"${sel(pref.count,3)}>3</option></select></label>
    <label>TTL auto-stop<select id="sbxTtl" aria-label="TTL"><option value="15"${sel(pref.ttl_minutes,15)}>15 min</option><option value="30"${sel(pref.ttl_minutes,30)}>30 min</option><option value="60"${sel(pref.ttl_minutes,60)}>60 min</option></select></label>
    <label>Budget cap<select id="sbxBudget" aria-label="Budget cap"><option value="0.5"${sel(pref.budget_usd,0.5)}>$0.50</option><option value="1"${sel(pref.budget_usd,1)}>$1.00</option><option value="2"${sel(pref.budget_usd,2)}>$2.00</option></select></label>
    <label>Approval<select id="sbxApproval" aria-label="Approval requirement"><option value="1"${pref.require_approval?' selected':''}>Required</option><option value="0"${pref.require_approval?'':' selected'}>No approval step</option></select></label>
-   <div class="sbx-acting"><span>Acting as</span><div class="sbx-rolepill">${['Anonymous','Member','Owner'].map(r=>`<button type="button" class="${r===acting?'on':''}" disabled title="Your real role${cap.workspace_role?' · workspace '+esc(cap.workspace_role):''}">${r}</button>`).join('')}</div></div>
+   <div class="sbx-acting"><span>Acting as${preview!==acting?' (preview)':''}</span><div class="sbx-rolepill" role="group" aria-label="Preview sandbox role"><i class="sbx-thumb" style="transform:translateX(${prevIdx*100}%)" data-to="${previewIdx}"></i>${ROLES.map(r=>`<button type="button" data-sbxrole="${r}" class="${r===preview?'on':''}" aria-pressed="${r===preview}" title="Preview ${r} view — signed in as ${acting}${cap.workspace_role?' · workspace '+esc(cap.workspace_role):''}">${r}</button>`).join('')}</div></div>
   </div>
   <p class="sbx-meta">${esc(roleNote)} Workspace preferences${pref.saved?' (saved)':' (defaults)'} prefill new plans. Account: ${esc(pref.account_state||'not connected')}. Clean harness template is platform-preconfigured (${cap.platform_harness_ready?'ready':'not ready yet'}).</p>`;
- const anon=role==='anonymous';
- const form=`<div class="sbx-taskrow"><input id="sbxTask" placeholder="Coding task — comma-separated parts split across subagents" aria-label="Sandbox task"><button class="btn primary" data-sbx="${anon?'signin':'plan'}">Plan it</button></div>
-  ${anon?`<div class="sbx-signin" id="sbxSignin" hidden><span>Sign in to plan sandboxes — nothing runs for anonymous visitors.</span><button class="btn primary" data-sbx="workos">Sign in with WorkOS</button><button class="btn" data-sbx="github">Connect GitHub</button></div>`:''}
-  <div class="sbx-taskrow sbx-reporow"><input id="sbxRepo" value="${anon?'':esc(selectedRepo||'')}" placeholder="${anon?'Sign in to choose your repo':'owner/name — your repo'}" aria-label="Repo" ${anon?'disabled':''}><button class="btn" data-sbx="save_preferences" ${pref.editable&&!anon?'':'disabled title="'+(anon?'Sign in first':'Workspace admin/owner only')+'"'}>Save as workspace defaults</button></div>`;
- const emptySlot=L=>`<div class="sbx-agent awaiting">
-    <div class="sbx-agent-head"><b>Sandbox ${L}</b><span class="sbx-pill awaiting">Awaiting plan</span></div>
-    <p class="sbx-line"><b>Task:</b> — awaiting plan</p>
-    <p class="sbx-line"><b>Harness:</b> SpriteOps harness · platform template ${cap.platform_harness_ready?'ready':'not ready yet'}</p>
-    <p class="sbx-line"><b>Repo:</b> —</p>
-    <p class="sbx-line"><b>Account:</b> ${esc(pref.account_state||'not connected')}</p>
-    <p class="sbx-line"><b>Budget:</b> — · <b>TTL:</b> ${esc(pref.ttl_minutes||30)} min preference</p>
-    <div class="sbx-bar"><i style="width:0%"></i></div>
-    <div class="sbx-log sbx-log-empty">No logs yet — nothing has run.</div>
-    <div class="actions"><button class="btn" disabled title="Awaiting plan">Pause</button><button class="btn" disabled title="Awaiting plan">Stop &amp; delete</button><button class="btn" disabled title="Awaiting plan">View diff</button></div></div>`;
- const emptyAgents='<div class="sbx-agents">'+['A','B','C'].map(emptySlot).join('')+'</div>';
+ const anon=pAnon||realAnon;
+ const form=`<div class="sbx-taskrow"><input id="sbxTask" placeholder="Coding task — comma-separated parts split across subagents" aria-label="Sandbox task" ${pAnon?'disabled':''}><button class="btn primary" data-sbx="${canPlan?'plan':'signin'}">${pMember&&canPlan?'Request plan':'Plan it'}</button></div>
+  ${anon?`<div class="sbx-signin" id="sbxSignin" hidden><span>${realAnon?'Sign in to plan sandboxes — nothing runs for anonymous visitors.':'Anonymous preview is read-only — switch to Member or Owner to plan.'}</span>${realAnon?'<button class="btn primary" data-sbx="workos">Sign in with WorkOS</button><button class="btn" data-sbx="github">Connect GitHub</button>':''}</div>`:''}
+  <div class="sbx-taskrow sbx-reporow"><input id="sbxRepo" value="${realAnon?'':esc(selectedRepo||'')}" placeholder="${realAnon?'Sign in to choose your repo':'owner/name — your repo'}" aria-label="Repo" ${anon?'disabled':''}><button class="btn" data-sbx="save_preferences" ${canSaveUI?'':'disabled title="'+(pAnon?'Anonymous preview is read-only':realAnon?'Sign in first':'Workspace admin/owner only')+'"'}>Save as workspace defaults</button></div>`;
  const runs=(d.runs||[]).map((run,ri)=>{
   const perCap=Number(run.budget_usd)/Math.max(1,run.count);
   const ttlLeft=run.expires_at?Math.max(0,Math.round((run.expires_at-Date.now()/1000)/60))+':00 left':run.ttl_minutes+' min TTL';
@@ -2660,17 +2666,17 @@ function renderSandboxes(d){
     ${a.diff?`<div class="sbx-diff" hidden>${esc(a.diff)}</div>`:''}
     ${a.artifacts&&a.artifacts.length?`<p class="sbx-meta">Artifacts: ${esc(a.artifacts.join(', '))}</p>`:''}
     <div class="actions">
-     ${a.status==='paused'?`<button class="btn" data-sbx="resume" data-run="${run.id}" data-agent="${a.id}">Resume</button>`:`<button class="btn" data-sbx="pause" data-run="${run.id}" data-agent="${a.id}" ${a.status==='running'?'':'disabled'}>Pause</button>`}
-     <button class="btn" data-sbx="stop" data-run="${run.id}" data-agent="${a.id}" ${['deleted','rejected','expired'].includes(a.status)?'disabled':''}>Stop &amp; delete</button>
+     ${a.status==='paused'?`<button class="btn" data-sbx="resume" data-run="${run.id}" data-agent="${a.id}" ${canActUI?'':'disabled title="Read-only in this role"'}>Resume</button>`:`<button class="btn" data-sbx="pause" data-run="${run.id}" data-agent="${a.id}" ${a.status==='running'&&canActUI?'':'disabled'}>Pause</button>`}
+     <button class="btn" data-sbx="stop" data-run="${run.id}" data-agent="${a.id}" ${!['deleted','rejected','expired'].includes(a.status)&&canActUI?'':'disabled'}>Stop &amp; delete</button>
      <button class="btn" data-sbx="viewdiff" data-run="${run.id}" data-agent="${a.id}">View diff</button>
-     ${a.status==='failed'?`<button class="btn primary" data-sbx="retry" data-run="${run.id}" data-agent="${a.id}">Retry</button>`:''}
-    </div></div>`}).join('')+['A','B','C'].slice(run.agents.length).map(emptySlot).join('')+'</div>';
+     ${a.status==='failed'?`<button class="btn primary" data-sbx="retry" data-run="${run.id}" data-agent="${a.id}" ${canActUI?'':'disabled title="Read-only in this role"'}>Retry</button>`:''}
+    </div></div>`}).join('')+'</div>';
   const approvable=['planned','pending_approval','blocked'].includes(run.status);
-  const approveReason=anon?'Sign in first':!cap.can_approve?'Workspace owner/admin approves':!approvable?'Plan is '+run.status.replace('_',' '):'';
-  const approveBtn=approvable&&cap.can_approve
+  const approveReason=pAnon?'Anonymous preview is read-only':realAnon?'Sign in first':pMember?'Workspace owner/admin approves':!cap.can_approve?'Owner approval required — your real role cannot approve':!approvable?'Plan is '+run.status.replace('_',' '):'';
+  const approveBtn=approvable&&canApproveUI
    ?`<button class="btn primary" data-sbx="approve" data-run="${run.id}">Approve &amp; spawn</button>`
-   :`<button class="btn primary" disabled title="${esc(approveReason)}">Approve${cap.can_approve?'':' (owner)'} &amp; spawn</button>`;
-  const rejectBtn=approvable&&cap.can_approve
+   :`<button class="btn primary" disabled title="${esc(approveReason)}">Approve${pOwner?'':' (owner)'} &amp; spawn</button>`;
+  const rejectBtn=approvable&&canApproveUI
    ?`<button class="btn" data-sbx="reject" data-run="${run.id}">Reject plan</button>`
    :`<button class="btn" disabled title="${esc(approveReason)}">Reject plan</button>`;
   return `<div class="sbx-planbox">
@@ -2685,25 +2691,38 @@ function renderSandboxes(d){
    ${ri===0?controls:''}
    <div class="actions">${approveBtn}${rejectBtn}
     ${approveReason?`<span class="sbx-meta">${esc(approveReason)}.</span>`:''}
-    ${run.status==='awaiting_merge_review'?`<button class="btn" data-sbx="merge_review" data-run="${run.id}">Merge review</button><button class="btn primary" data-sbx="merge_approve" data-run="${run.id}">Approve merge (no push)</button>`:''}
-    ${!['deleted','rejected','expired'].includes(run.status)?`<button class="btn" data-sbx="stop" data-run="${run.id}">Stop &amp; delete all</button>`:''}
+    ${run.status==='awaiting_merge_review'?`<button class="btn" data-sbx="merge_review" data-run="${run.id}" ${canActUI?'':'disabled title="Read-only in this role"'}>Merge review</button><button class="btn primary" data-sbx="merge_approve" data-run="${run.id}" ${canApproveUI?'':'disabled title="Owner approval required"'}>Approve merge (no push)</button>`:''}
+    ${!['deleted','rejected','expired'].includes(run.status)?`<button class="btn" data-sbx="stop" data-run="${run.id}" ${canActUI?'':'disabled title="Read-only in this role"'}>Stop &amp; delete all</button>`:''}
    </div>
    ${(run.audit||[]).length?`<p class="sbx-meta">Audit: ${esc(run.audit.map(a=>a.action).join(' → '))}</p>`:''}
   </div>${agents}`}).join('');
- box.innerHTML=`<p class="sbx-intro">Ask for a coding task. SpriteOps plans it, you approve caps and TTL, then subagents spin up in ephemeral Fly sandboxes with the harness inside, stream results back, merge-review, and delete themselves. You are <b>${esc(acting)}</b>${cap.workspace_role?' · workspace '+esc(cap.workspace_role):''}.</p>
+ box.innerHTML=`<p class="sbx-intro">Ask for a coding task. SpriteOps plans it, you approve caps and TTL, then subagents spin up in ephemeral Fly sandboxes with the harness inside, stream results back, merge-review, and delete themselves. You are <b>${esc(acting)}</b>${cap.workspace_role?' · workspace '+esc(cap.workspace_role):''}${preview!==acting?` · previewing <b>${esc(preview)}</b>`:''}.</p>
  ${blockers}${form}${runs||`<div class="sbx-planbox">
    <p class="sbx-plan-title">Plan · awaiting task</p>
    <ul class="sbx-plan-list">
-    <li>${anon?'Sign in, then plan a coding task — it splits across Sandbox A/B/C on their own branches.':'Plan a coding task above — it splits across Sandbox A/B/C on their own branches.'}</li>
+    <li>${realAnon?'Sign in, then plan a coding task — it splits across Sandbox A/B/C on their own branches.':pAnon?'Anonymous preview is read-only — switch to Member or Owner, then plan a coding task.':'Plan a coding task above — it splits across Sandbox A/B/C on their own branches.'}</li>
     <li>Each forks the clean platform harness into its own ephemeral sandbox; harness inside, parent only orchestrates.</li>
     <li>Accounts are scoped OAuth/vault grants per user — local sessions/cookies are never copied into a sandbox.</li>
    </ul>
    ${controls}
-   <div class="actions"><button class="btn primary" disabled title="${anon?'Sign in and plan a task first':'Plan a task first'}">Approve${cap.can_approve?'':' (owner)'} &amp; spawn</button><button class="btn" disabled title="${anon?'Sign in and plan a task first':'Plan a task first'}">Reject plan</button><span class="sbx-meta">${anon?'Sign in and plan a task first.':'Plan a task first.'} Nothing is simulated.</span></div>
-  </div>${emptyAgents}`}`;
+   <div class="actions"><button class="btn primary" disabled title="${realAnon?'Sign in and plan a task first':'Plan a task first'}">Approve${pOwner?'':' (owner)'} &amp; spawn</button><button class="btn" disabled title="${realAnon?'Sign in and plan a task first':'Plan a task first'}">Reject plan</button><span class="sbx-meta">${realAnon?'Sign in and plan a task first.':pAnon?'Anonymous preview is read-only.':'Plan a task first.'} Nothing is simulated.</span></div>
+  </div><p class="sbx-meta">Sandbox cards appear here after you set a plan — exactly the number of sandboxes you selected (1, 2 or 3).</p>`}`;
+ Object.entries(_fv).forEach(([id,v])=>{const el=document.getElementById(id);if(el&&v!=='')el.value=v});
+ requestAnimationFrame(()=>{const th=box.querySelector('.sbx-thumb');if(th)th.style.transform='translateX('+(+th.dataset.to*100)+'%)'});
+ box.querySelectorAll('[data-sbxrole]').forEach(b=>{
+  const pick=()=>{if(window._sbxPreview===b.dataset.sbxrole)return;
+   window._sbxPrevIdx=ROLES.indexOf(window._sbxPreview);window._sbxPreview=b.dataset.sbxrole;
+   renderSandboxes(window._sbxData);
+   const nb=box.querySelector('[data-sbxrole="'+b.dataset.sbxrole+'"]');if(nb)nb.focus({preventScroll:true});};
+  b.onclick=pick;
+  b.onkeydown=e=>{const i=ROLES.indexOf(b.dataset.sbxrole);let j=null;
+   if(e.key==='ArrowRight'||e.key==='ArrowDown')j=(i+1)%3;
+   else if(e.key==='ArrowLeft'||e.key==='ArrowUp')j=(i+2)%3;
+   else if(e.key==='Home')j=0;else if(e.key==='End')j=2;
+   if(j!=null){e.preventDefault();const t=box.querySelector('[data-sbxrole="'+ROLES[j]+'"]');if(t)t.click()}};});
  box.querySelectorAll('[data-sbx]').forEach(b=>b.onclick=()=>{
   const k=b.dataset.sbx,run=b.dataset.run,agent=b.dataset.agent;
-  if(k==='signin'){const s=document.getElementById('sbxSignin');if(s)s.hidden=false;showStatus('Sandboxes — sign in with WorkOS or connect GitHub to plan. Nothing runs for anonymous visitors.','failure',{major:true});return}
+  if(k==='signin'){const s=document.getElementById('sbxSignin');if(s)s.hidden=false;showStatus(realAnon?'Sandboxes — sign in with WorkOS or connect GitHub to plan. Nothing runs for anonymous visitors.':'Sandboxes — Anonymous preview is read-only. Switch to Member or Owner to plan.','failure',{major:true});return}
   if(k==='workos'){showStatus('Sign in with WorkOS — taking you to AuthKit…','working');setTimeout(()=>{location.href='/auth/workos'},450);return}
   if(k==='github'){showStatus('Connect GitHub — taking you to GitHub sign-in…','working');setTimeout(()=>{location.href='/auth/github'},450);return}
   if(k==='viewdiff'){const card=b.closest('.sbx-agent'),diff=card&&card.querySelector('.sbx-diff');
