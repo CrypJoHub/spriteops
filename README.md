@@ -93,7 +93,7 @@ connector is never used for another user.
 
 ## Ephemeral subagent sandboxes
 
-Runs → Sandboxes plans a coding task into up to 3 parallel subagents, each
+The Runs page Ephemeral Subagent Sandboxes section plans a coding task into up to 3 parallel subagents, each
 assigned a repo, branch (`sbx/<slug>`) and slice of the task. Viewer/member
 requests wait for workspace admin/owner approval; anonymous is read-only.
 Approval re-checks every guardrail before anything spins up: max 3

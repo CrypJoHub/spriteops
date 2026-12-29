@@ -6,7 +6,7 @@
 3. **Persist (0:30)** — scroll run history + artifacts. "Snapshot, digest and
    draft thread are on the persistent disk. Wake it again —" click again,
    "no changes since last wake. It diffs, it doesn't spam."
-4. **Ephemeral subagents (0:40)** — Runs → Sandboxes: plan a task into
+4. **Ephemeral subagents (0:40)** — Runs page, Ephemeral Subagent Sandboxes section: plan a task into
    parallel subagents. Show the approval gate, caps/TTL/budget and the honest
    blocked state ($0 approved spend, platform harness template not ready yet) — "she plans
    and gates real Fly sandboxes, and refuses to fake a spawn or spend."
