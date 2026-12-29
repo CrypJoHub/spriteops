@@ -113,6 +113,16 @@ copied into sandbox disk, logs or UI, and secret-shaped env keys are
 refused. An unconnected provider is an honest blocked/fallback state, not a
 fake connection.
 
+Inside each sandbox a **free-brain coding harness** (Pollinations →
+LLM7, keyless, rate-limited) receives the task plus bounded,
+secret-filtered repo context and returns a strict JSON patch. The
+harness validates paths (no traversal/symlinks), file count/size caps
+and secret-shaped names/values, applies the patch, runs allowlisted
+compile/tests, and streams the real git diff and artifacts back for
+merge review. Brain failure or rate-limit is an honest blocked state —
+no fake patch; deterministic verify-only mode is labelled as such.
+Public or user-authorized accessible repos only; no push/PR.
+
 Verified live 2026-12-29: clean harness Sprite + checkpoint configured,
 $0.50 approved budget, 1-sandbox/15-min plan forked the harness, cloned
 the repo, streamed logs and a real diff back, merge review saved, sandbox

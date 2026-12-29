@@ -6,10 +6,12 @@
 3. **Persist (0:30)** — scroll run history + artifacts. "Snapshot, digest and
    draft thread are on the persistent disk. Wake it again —" click again,
    "no changes since last wake. It diffs, it doesn't spam."
-4. **Ephemeral subagents (0:40)** — Runs page, Ephemeral Subagent Sandboxes section: plan a task into
-   parallel subagents. Show the approval gate, caps/TTL/budget and the honest
-   blocked state ($0 approved spend, platform harness template not ready yet) — "she plans
-   and gates real Fly sandboxes, and refuses to fake a spawn or spend."
+4. **Ephemeral subagents (0:40)** — Runs page, Ephemeral Subagent Sandboxes section: plan a coding
+   task, approve caps/TTL/budget, watch the free-brain coding harness write
+   a bounded patch inside the sandbox, run tests and stream the real diff
+   back for merge review — "she codes in ephemeral Fly sandboxes, and
+   refuses to fake a patch, spawn or spend. Free brain rate limits are an
+   honest blocked state."
 5. **Repro sandbox (0:55)** — run the failing repro. Exit code + output saved
    as artifact. "Scrubbed env. No secrets in the VM — connector keys live
    with Fly, injected by the gateway."
