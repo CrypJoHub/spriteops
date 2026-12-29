@@ -160,3 +160,13 @@ on the Sprite disk; checkpoint before risky changes, fork to experiment.
 ## Limits, plainly
 Patch drafts are drafts. Repro scripts are Python-only, timeout-boxed.
 Demo-data mode is a demo, labelled everywhere it appears.
+
+## Data truth
+
+Every metric is live from the signed-in user's/workspace's activity or a
+connected source, source-labelled (GitHub vs live Sprite vs watch-scan
+snapshot vs sandbox metered spend vs model/builder spend vs Fly month
+usage). Sub-cent sandbox metering shows 4 decimals (e.g. $0.0003), never
+a rounded $0.00. Fly month billing is unavailable in-Sprite and shown as
+unavailable, not zero. Anonymous sees public SpriteOps only; members see
+their workspace only; owner sees global.
