@@ -41,6 +41,12 @@ RATE_PER_HOUR = _builder.EST["sprite_hour"]
 ACTIVE = ("spawning", "running", "paused", "tests")
 TERMINAL = ("done", "failed", "blocked", "rejected", "deleted", "expired",
             "awaiting_merge_review", "merge_approved")
+# Main Runs section: only work still needing attention. Finished runs
+# collapse into History so deleted cards never litter the page.
+MAIN_STATUSES = ("planned", "pending_approval", "running", "blocked",
+                 "failed", "awaiting_merge_review")
+HISTORY_STATUSES = ("deleted", "rejected", "expired", "merge_approved",
+                    "done", "completed")
 _REPO = re.compile(r"^[\w.-]+/[\w.-]+$")
 _SECRET = re.compile(
     r"(password|passwd|secret|token|api[_ -]?key|private key|seed phrase|"
@@ -99,6 +105,12 @@ def _db():
       scope TEXT PRIMARY KEY, count INTEGER, ttl_minutes INTEGER,
       budget_usd REAL, require_approval INTEGER, updated REAL,
       updated_by TEXT);""")
+    cols = [r[1] for r in c.execute(
+        "PRAGMA table_info(sandbox_runs)").fetchall()]
+    if "archived" not in cols:
+        c.execute("ALTER TABLE sandbox_runs ADD COLUMN archived "
+                  "INTEGER DEFAULT 0")
+        c.commit()
     return c
 
 
@@ -575,8 +587,11 @@ def create_plan(actor, task, repo=None, count=None,
     now = time.time()
     blockers = blockers_for(count, ttl_minutes, budget_usd)
     c = _db()
-    c.execute("INSERT INTO sandbox_runs VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,"
-              "?,?,?,?,?,?)",
+    c.execute("INSERT INTO sandbox_runs(id,scope,workspace_id,"
+              "requested_by,task,repo,status,count,ttl_minutes,"
+              "budget_usd,est_cost_usd,spent_usd,blockers,approved_by,"
+              "created,updated,expires_at,started_at,finished_at) "
+              "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
               (run_id, actor["scope"], actor.get("workspace_id"),
                actor.get("actor_id") or actor.get("email")
                or actor.get("github_login") or "", task, repo, status,
@@ -987,14 +1002,16 @@ def payload(actor, run_id=None):
         reap_due()
     except Exception:
         pass
-    out = {"capability": capability(actor), "runs": []}
+    out = {"capability": capability(actor), "runs": [], "history": [],
+           "history_count": 0}
     if actor.get("role") == "anonymous" or not actor.get("scope"):
         out["note"] = ("Anonymous read-only: sign in with WorkOS or "
                        "connect GitHub to request sandboxes.")
         return out
     c = _db()
     rows = [dict(r) for r in c.execute(
-        "SELECT * FROM sandbox_runs ORDER BY created DESC LIMIT 30"
+        "SELECT * FROM sandbox_runs WHERE COALESCE(archived,0)=0 "
+        "ORDER BY created DESC LIMIT 200"
     ).fetchall()]
     c.close()
     for run in rows:
@@ -1034,9 +1051,41 @@ def payload(actor, run_id=None):
         run["estimate_usd"] = run.get("est_cost_usd")
         run["agents"] = agents
         run["audit"] = audit
-        out["runs"].append(run)
-    if run_id and not out["runs"]:
+        if run["status"] in HISTORY_STATUSES:
+            out["history"].append(run)
+        else:
+            out["runs"].append(run)
+    out["history_count"] = len(out["history"])
+    out["history"] = out["history"][:30]
+    if run_id and not out["runs"] and not out["history"]:
         raise PermissionError("That sandbox run is not in your workspace.")
+    return out
+
+
+def clear_history(actor):
+    """Archive finished runs out of History (admin/owner only).
+
+    Records stay on disk for spend/audit accounting; they simply stop
+    being listed. Active/planned/awaiting runs are never touched.
+    """
+    if not _can_approve(actor):
+        raise PermissionError(
+            "Clearing sandbox history needs workspace admin/owner.")
+    c = _db()
+    rows = [dict(r) for r in c.execute(
+        "SELECT * FROM sandbox_runs WHERE COALESCE(archived,0)=0"
+    ).fetchall()]
+    cleared = 0
+    for run in rows:
+        if run["status"] in HISTORY_STATUSES and _visible(actor, run):
+            c.execute("UPDATE sandbox_runs SET archived=1, updated=? "
+                      "WHERE id=?", (time.time(), run["id"]))
+            _audit(c, run["id"], run["scope"], actor.get("actor_id"),
+                   "history.cleared", run["status"])
+            cleared += 1
+    c.commit(); c.close()
+    out = payload(actor)
+    out["cleared_history"] = cleared
     return out
 
 
@@ -1079,6 +1128,8 @@ def act(actor, body):
         return merge_review(actor, body.get("run_id"), False)
     if action == "merge_approve":
         return merge_review(actor, body.get("run_id"), True)
+    if action in ("clear_history", "clear_sandbox_history"):
+        return clear_history(actor)
     if action == "status":
         return payload(actor, body.get("run_id"))
     raise ValueError(f"Unknown sandbox action: {action or '(empty)'}")
@@ -1086,6 +1137,13 @@ def act(actor, body):
 
 def summary_text(actor):
     data = payload(actor)
+    if not data["runs"] and data.get("history"):
+        run = data["history"][0]
+        return (f"No active sandbox run. Latest finished run "
+                f"{run['id']} ({run['repo']}) is {run['status']} and "
+                f"has moved to Sandbox history "
+                f"({data['history_count']} finished run(s) there; "
+                "diffs/artifacts/audit retained until cleared).")
     if not data["runs"]:
         cap = data["capability"]
         return ("No sandbox runs in your workspace yet. "
