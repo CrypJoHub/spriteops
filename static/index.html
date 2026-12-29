@@ -777,12 +777,37 @@ body:not(.sweater-on) .head-stats>span.needs-stat{position:relative}
 .needs-drop .need-row .btn{padding:9px 18px;font-size:11px}
 @media(max-width:720px){.needs-drop{width:min(92vw,420px);padding:6px 12px}.needs-drop .need-when{display:none}.needs-drop .need-ic{width:32px;height:32px}.needs-drop .need-tx b{font-size:12.5px}.needs-drop .need-row .btn{padding:8px 13px}}
 
+.sbx-intro{font-size:14px;color:var(--mut);line-height:1.55;max-width:760px}
+.sbx-taskrow{display:flex;gap:10px;margin:14px 0 0}.sbx-taskrow input{flex:1;min-width:0;font:inherit;background:var(--surface,#fff);border:1px solid var(--line,#ddd);border-radius:999px;padding:12px 18px;color:inherit}
+.sbx-reporow input{border-radius:14px;padding:10px 14px}
+.sbx-planbox{border:1px solid var(--line,#e5e5e5);border-radius:18px;padding:16px 18px;margin-top:16px}
+.sbx-plan-title{font-weight:600;margin:0 0 8px}
+.sbx-plan-list{margin:0 0 10px;padding-left:18px;font-size:13.5px;line-height:1.6;color:var(--mut)}
+.sbx-controls{display:flex;flex-wrap:wrap;gap:14px;align-items:end;margin:12px 0}
+.sbx-controls label{display:grid;gap:5px;font-size:12px;color:var(--mut)}
+.sbx-controls select{font:inherit;background:var(--surface,#fff);border:1px solid var(--line,#ddd);border-radius:999px;padding:9px 14px;color:inherit}
+.sbx-acting{display:grid;gap:5px;font-size:12px;color:var(--mut)}
+.sbx-rolepill{display:flex;background:var(--well,#f2f2f4);border-radius:999px;padding:3px}
+.sbx-rolepill button{border:0;background:none;font:inherit;padding:7px 14px;border-radius:999px;color:var(--mut)}
+.sbx-rolepill button.on{background:#fff;color:#2f7af5;box-shadow:0 1px 4px rgba(0,0,0,.12);font-weight:600}
+.sbx-agent-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.sbx-pill{font-size:11px;padding:3px 9px;border-radius:999px;background:#eef6ee;color:#2e7d32}
+.sbx-pill.failed,.sbx-pill.blocked{background:#fdecec;color:#b42318}
+.sbx-pill.running,.sbx-pill.planned,.sbx-pill.pending_approval{background:#eef3fe;color:#2f7af5}
+.sbx-line{font-size:13px;margin:6px 0;color:var(--mut)}.sbx-line b{color:inherit}
+.sbx-bar{height:5px;border-radius:99px;background:var(--well,#eee);margin:10px 0;overflow:hidden}.sbx-bar i{display:block;height:100%;background:#2f7af5;border-radius:99px}
+.sbx-log-empty{opacity:.75}
+#sandboxes{grid-column:1/-1}
+@media(max-width:640px){.sbx-taskrow{flex-direction:column}.sbx-taskrow .btn{width:100%}}
 .sbx-form{display:grid;gap:8px;margin:10px 0}
 .sbx-form textarea,.sbx-form input,.sbx-form select{font:inherit;background:var(--surface,#fff);border:1px solid var(--line,#ddd);border-radius:10px;padding:9px 11px;width:100%;box-sizing:border-box;color:inherit}
 .sbx-row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
 @media(max-width:560px){.sbx-row{grid-template-columns:1fr}}
 .sbx-run{border-top:1px solid var(--line,#e5e5e5);padding:12px 0}
-.sbx-agent{border:1px solid var(--line,#e5e5e5);border-radius:14px;padding:12px;margin:10px 0;animation:sbxIn .45s cubic-bezier(.22,1,.36,1)}
+.sbx-agents{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:12px;margin-top:10px}
+.sbx-agent{border:1px solid var(--line,#e5e5e5);border-radius:14px;padding:12px;margin:0;animation:sbxIn .45s cubic-bezier(.22,1,.36,1);min-width:0}
+.sbx-empty{border:1px dashed var(--line,#ddd);border-radius:14px;padding:14px;margin-top:10px;font-size:13.5px;color:var(--mut)}
+.sbx-status{font-family:var(--mono,monospace);font-size:11px;text-transform:uppercase;letter-spacing:.04em}
 @keyframes sbxIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 .sbx-log{background:#0d1117;color:#c9d1d9;border-radius:10px;padding:10px;font-family:var(--mono,monospace);font-size:11.5px;line-height:1.55;white-space:pre-wrap;word-break:break-word;max-height:180px;overflow:auto;margin-top:8px}
 .sbx-diff{background:var(--surface,#f6f8fa);border:1px solid var(--line,#e5e5e5);border-radius:10px;padding:10px;font-family:var(--mono,monospace);font-size:11.5px;white-space:pre-wrap;word-break:break-word;margin-top:8px}
@@ -1525,7 +1550,7 @@ let awakeTimer=null;
 function stayAwake(){clearTimeout(awakeTimer);if(localStorage.spriteopsSleepZero==='0')return;awakeTimer=setTimeout(()=>{setState('sleeping');fetch('/api/sleep',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).catch(()=>{})},600000)}
 
 const repoDemoCache={};
-function hackFor(){const hs=DATA.hackathons||[];const r=repo().toLowerCase();return hs.find(h=>String(h.repo||'').toLowerCase()===r)||null}
+function hackFor(){const r=repo().toLowerCase();const ws=(window._ws&&window._ws.hackathons)||[];return ws.find(h=>String(h.repo||'').toLowerCase()===r)||(DATA.hackathons||[]).find(h=>String(h.repo||'').toLowerCase()===r)||null}
 async function loadRepoDemo(){const r=repo();if(!r||(hackFor()&&hackFor().demo_url))return;
  if(!(r in repoDemoCache)){try{const d=await (await fetch('/api/repo-meta?repo='+encodeURIComponent(r))).json();repoDemoCache[r]=d.homepage||''}catch(e){repoDemoCache[r]=''}
   if(repo()!==r)return}
@@ -1573,8 +1598,13 @@ async function saveHack(){await loadRepoDemo();const h=hackFor();
   post_url:document.getElementById('hackPost').value.trim(),submission_url:document.getElementById('hackSub').value.trim(),
   next_action:document.getElementById('hackNext').value,checklist};
  const st=document.getElementById('hackStatus');st.textContent='Saving…';showStatus('Hackathon follow-up — saving…','working');
- try{const r=await fetch('/api/hackathon',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);
+ try{let r=await fetch('/api/hackathon',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  let d=await r.json();
+  if(!r.ok&&(r.status===401||r.status===403)&&window._me&&window._me.workos&&window._me.workos.user){
+   /* member: save into own workspace, exact repo, never global */
+   r=await fetch('/api/workspace',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'hackathon_save',...body})});
+   d=await r.json();if(r.ok)window._ws=d;}
+  if(!r.ok)throw new Error(d.error||r.status);
   await loadState();route();setState('awake');stayAwake();showStatus('Hackathon follow-up — saved. Countdown and checklist updated.','success',{major:true})}
  catch(e){st.textContent='Could not save: '+e.message;setState('error');showStatus('Hackathon follow-up — failed: '+e.message,'failure',{major:true})}}
 function flowCard(){const fs=DATA.flow||{};const fl=fs.flow||{steps:{},destinations:[],enabled:false};
@@ -1859,8 +1889,7 @@ runs:{state:'repro',title:'Runs — Every wake, accounted for',sub:'Wake, search
  (DATA.runs.length?DATA.runs.slice(0,30).map(r=>[esc(r.summary),esc(fmtTs(r.ts)),esc(r.source),0,/FAILED|exit [^0]/.test(r.summary)?'Failed':'Done'])
   :[['No runs yet','Manual Wake on Overview runs a real watch.','Idle',0,'Ready']]),
  `<button class="btn primary" data-act="run">Run Watch</button>`)}</div>
-<div class="col"><div class="card"><h3>Ephemeral Subagents</h3><div id="sandboxPanel"><p style="font-size:13.5px;color:var(--mut)">Loading sandbox state…</p></div>
-<div class="actions"><button class="btn" data-act="repro">Run Repro</button></div></div></div>
+<div class="col"><div class="card" id="sandboxes"><h3>Ephemeral Subagent Sandboxes</h3><div id="sandboxPanel"><p style="font-size:13.5px;color:var(--mut)">Loading sandbox state…</p></div></div></div>
 <div class="col"><div class="card"><h3>Wake Phases</h3>
 <div class="item"><b>Wake → Search</b><p>Sprite resumes on HTTP, repo checked via ${esc(DATA.mode)}.</p><div class="meta"><span>Phase</span><i>${esc(phaseLabel())}</i></div></div>
 <div class="item"><b>Reproduce → Write</b><p>Isolated repro, then digest and draft thread saved.</p><div class="meta"><span>Artifacts</span><i>${totals().artifacts} saved</i></div></div>
@@ -2536,7 +2565,7 @@ async function wsAct(action,extra,label){
   renderWorkspace(d);
   showStatus((label||'Workspace')+(d.pending_approval?' — sent for approval. An admin decides.':' — success.'),'success',{major:true});
  }catch(e){showStatus((label||'Workspace')+' — failed: '+e.message,'failure',{major:true})}}
-function renderWorkspace(d){
+function renderWorkspace(d){window._ws=d;
  const box=document.getElementById('workspacePanel');if(!box)return;
  const role=d.role,rank={viewer:0,member:1,admin:2,owner:3}[role]||0;
  const mem=d.members.map(m=>`<div class="kv"><span>${esc(m.name)}${m.email&&m.name!==m.email?' · '+esc(m.email):''}</span><b>${esc(m.role)}${rank>=2&&m.role!=='owner'?` <button class="btn" data-ws="remove" data-uid="${esc(m.user_id)}" style="padding:2px 10px">Remove</button>`:''}</b></div>`).join('');
@@ -2580,56 +2609,72 @@ function renderSandboxes(d){
  const cap=d.capability||{},role=cap.role||'anonymous',pref=cap.preferences||{count:3,ttl_minutes:30,budget_usd:1,require_approval:true,editable:false};
  const sel=(v,o)=>String(v)===String(o)?' selected':'';
  const blockers=(cap.spawn_blockers||[]).map(b=>`<p class="sbx-block">Blocked: ${esc(b)}</p>`).join('');
+ const acting=role==='anonymous'?'Anonymous':(cap.can_approve?'Owner':'Member');
+ const roleNote=role==='anonymous'?'Anonymous: read-only. Sign in with WorkOS or connect GitHub to request sandboxes. Nothing runs for anonymous visitors.'
+  :cap.can_approve?'Owner/admin: approve and spawn directly. Caps: max 3 sandboxes, TTL auto-stop/delete, budget hard-stop, audit logged.'
+  :'Member: request sent to workspace owner/admin. Nothing spins up until approved.';
+ const controls=`<div class="sbx-controls">
+   <label>Sandboxes<select id="sbxCount" aria-label="Sandboxes"><option value="1"${sel(pref.count,1)}>1</option><option value="2"${sel(pref.count,2)}>2</option><option value="3"${sel(pref.count,3)}>3</option></select></label>
+   <label>TTL auto-stop<select id="sbxTtl" aria-label="TTL"><option value="15"${sel(pref.ttl_minutes,15)}>15 min</option><option value="30"${sel(pref.ttl_minutes,30)}>30 min</option><option value="60"${sel(pref.ttl_minutes,60)}>60 min</option></select></label>
+   <label>Budget cap<select id="sbxBudget" aria-label="Budget cap"><option value="0.5"${sel(pref.budget_usd,0.5)}>$0.50</option><option value="1"${sel(pref.budget_usd,1)}>$1.00</option><option value="2"${sel(pref.budget_usd,2)}>$2.00</option></select></label>
+   <label>Approval<select id="sbxApproval" aria-label="Approval requirement"><option value="1"${pref.require_approval?' selected':''}>Required</option><option value="0"${pref.require_approval?'':' selected'}>No approval step</option></select></label>
+   <div class="sbx-acting"><span>Acting as</span><div class="sbx-rolepill">${['Anonymous','Member','Owner'].map(r=>`<button type="button" class="${r===acting?'on':''}" disabled title="Your real role${cap.workspace_role?' · workspace '+esc(cap.workspace_role):''}">${r}</button>`).join('')}</div></div>
+  </div>
+  <p class="sbx-meta">${esc(roleNote)} Workspace preferences${pref.saved?' (saved)':' (defaults)'} prefill new plans. Account: ${esc(pref.account_state||'not connected')}. Clean harness template is platform-preconfigured (${cap.platform_harness_ready?'ready':'not ready yet'}).</p>`;
  const form=role==='anonymous'
-  ?'<p style="font-size:13.5px;color:var(--mut)">Read-only. Sign in with WorkOS or connect GitHub to request ephemeral subagent sandboxes. Nothing runs for anonymous visitors.</p>'
-  :`<div class="sbx-form">
-    <textarea id="sbxTask" rows="3" placeholder="Coding task — comma-separated parts split across subagents" aria-label="Sandbox task"></textarea>
-    <input id="sbxRepo" value="CrypJoHub/spriteops" aria-label="Repo">
-    <div class="sbx-row">
-     <select id="sbxCount" aria-label="Sandboxes"><option value="1"${sel(pref.count,1)}>1 sandbox</option><option value="2"${sel(pref.count,2)}>2 sandboxes</option><option value="3"${sel(pref.count,3)}>3 sandboxes</option></select>
-     <select id="sbxTtl" aria-label="TTL"><option value="15"${sel(pref.ttl_minutes,15)}>TTL 15 min</option><option value="30"${sel(pref.ttl_minutes,30)}>TTL 30 min</option><option value="60"${sel(pref.ttl_minutes,60)}>TTL 60 min</option></select>
-     <select id="sbxBudget" aria-label="Budget cap"><option value="0.5"${sel(pref.budget_usd,0.5)}>Cap $0.50</option><option value="1"${sel(pref.budget_usd,1)}>Cap $1</option><option value="2"${sel(pref.budget_usd,2)}>Cap $2</option></select>
-     <select id="sbxApproval" aria-label="Approval requirement"><option value="1"${pref.require_approval?' selected':''}>Approval required</option><option value="0"${pref.require_approval?'':' selected'}>No approval step</option></select>
-    </div>
-    <button class="btn primary" data-sbx="plan">${cap.can_approve?'Plan sandboxes':'Request sandboxes'}</button>
-    <button class="btn" data-sbx="save_preferences" ${pref.editable?'':'disabled title="Workspace admin/owner only"'}>Save as workspace defaults</button>
-    <p class="sbx-meta">Workspace preferences${pref.saved?' (saved)':' (defaults)'}: count, TTL, budget cap and approval are changeable here and prefill new plans. Account: ${esc(pref.account_state||'not connected')}. Clean harness template is platform-preconfigured (${cap.platform_harness_ready?'ready':'not ready yet'}); you never configure checkpoints or env. Max 3 concurrent · TTL auto-stop/delete · budget hard-stop · diffs merge only after review. ${esc(cap.subscription_rule||'')}</p>
-   </div>`;
- const runs=(d.runs||[]).map(run=>{
-  const agents=run.agents.map(a=>`<div class="sbx-agent">
-    <div class="kv"><span><b>${esc(a.name)}</b> · ${esc(a.branch)}</span><b>${esc(a.status)}</b></div>
-    <p class="sbx-meta">${esc(a.task)}</p>
-    <div class="kv"><span>Resource</span><b>${esc(a.resource_name||'not created')}</b></div>
-    <div class="kv"><span>Account</span><b>${esc(a.account_state)}</b></div>
-    <div class="kv"><span>Spent</span><b>$${Number(a.spent_usd||0).toFixed(4)}</b></div>
+  ?''
+  :`<div class="sbx-taskrow"><input id="sbxTask" placeholder="Coding task — comma-separated parts split across subagents" aria-label="Sandbox task"><button class="btn primary" data-sbx="plan">Plan it</button></div>
+    <div class="sbx-taskrow sbx-reporow"><input id="sbxRepo" value="${esc(selectedRepo||'')}" placeholder="owner/name — your repo" aria-label="Repo"><button class="btn" data-sbx="save_preferences" ${pref.editable?'':'disabled title="Workspace admin/owner only"'}>Save as workspace defaults</button></div>`;
+ const runs=(d.runs||[]).map((run,ri)=>{
+  const perCap=Number(run.budget_usd)/Math.max(1,run.count);
+  const ttlLeft=run.expires_at?Math.max(0,Math.round((run.expires_at-Date.now()/1000)/60))+':00 left':run.ttl_minutes+' min TTL';
+  const agents='<div class="sbx-agents">'+run.agents.map(a=>{
+   const pct=Math.min(100,perCap?Math.round(100*Number(a.spent_usd||0)/perCap):0);
+   return `<div class="sbx-agent">
+    <div class="sbx-agent-head"><b>${esc(a.name)}</b><span class="sbx-pill ${esc(a.status)}">${esc(a.status.replace('_',' '))}</span></div>
+    <p class="sbx-line"><b>Task:</b> ${esc(a.task)}</p>
+    <p class="sbx-line"><b>Harness:</b> ${esc(a.resource_name?('SpriteOps harness · '+a.resource_name):'SpriteOps harness · not created yet')}</p>
+    <p class="sbx-line"><b>Repo:</b> ${esc(run.repo)} · ${esc(a.branch)}</p>
+    <p class="sbx-line"><b>Account:</b> ${esc(a.account_state)}</p>
+    <p class="sbx-line"><b>Budget:</b> $${Number(a.spent_usd||0).toFixed(2)} / $${perCap.toFixed(2)} · <b>TTL:</b> ${esc(ttlLeft)}</p>
+    <div class="sbx-bar"><i style="width:${pct}%"></i></div>
     ${a.error?`<p class="sbx-block">${esc(a.error)}</p>`:''}
-    ${a.logs&&a.logs.length?`<div class="sbx-log">${esc(a.logs.join('\n'))}</div>`:''}
-    ${a.diff?`<div class="sbx-diff">${esc(a.diff)}</div>`:''}
+    ${a.logs&&a.logs.length?`<div class="sbx-log">${esc(a.logs.join('\n'))}</div>`:'<div class="sbx-log sbx-log-empty">No logs yet — nothing has run.</div>'}
+    ${a.diff?`<div class="sbx-diff" hidden>${esc(a.diff)}</div>`:''}
     ${a.artifacts&&a.artifacts.length?`<p class="sbx-meta">Artifacts: ${esc(a.artifacts.join(', '))}</p>`:''}
     <div class="actions">
-     ${a.status==='running'?`<button class="btn" data-sbx="pause" data-run="${run.id}" data-agent="${a.id}">Pause</button>`:''}
-     ${a.status==='paused'?`<button class="btn" data-sbx="resume" data-run="${run.id}" data-agent="${a.id}">Resume</button>`:''}
-     ${a.status==='failed'?`<button class="btn" data-sbx="retry" data-run="${run.id}" data-agent="${a.id}">Retry</button>`:''}
-     ${['done','failed'].includes(a.status)?`<button class="btn" data-sbx="collect" data-run="${run.id}" data-agent="${a.id}">Collect diff</button>`:''}
-    </div></div>`).join('');
-  const ttl=run.expires_at?Math.max(0,Math.round((run.expires_at-Date.now()/1000)/60))+' min left':'not started';
-  return `<div class="sbx-run">
-   <div class="kv"><span><b>${esc(run.task)}</b></span><b>${esc(run.status)}</b></div>
-   <p class="sbx-meta">${esc(run.repo)} · ${run.count} sandboxes · TTL ${run.ttl_minutes} min (${ttl}) · cap $${Number(run.budget_usd).toFixed(2)} · est $${Number(run.estimate_usd).toFixed(4)} · spent $${Number(run.spent_usd||0).toFixed(4)}</p>
+     ${a.status==='paused'?`<button class="btn" data-sbx="resume" data-run="${run.id}" data-agent="${a.id}">Resume</button>`:`<button class="btn" data-sbx="pause" data-run="${run.id}" data-agent="${a.id}" ${a.status==='running'?'':'disabled'}>Pause</button>`}
+     <button class="btn" data-sbx="stop" data-run="${run.id}" data-agent="${a.id}" ${['deleted','rejected','expired'].includes(a.status)?'disabled':''}>Stop &amp; delete</button>
+     <button class="btn" data-sbx="viewdiff" data-run="${run.id}" data-agent="${a.id}">View diff</button>
+     ${a.status==='failed'?`<button class="btn primary" data-sbx="retry" data-run="${run.id}" data-agent="${a.id}">Retry</button>`:''}
+    </div></div>`}).join('')+'</div>';
+  const approveBtn=['planned','pending_approval','blocked'].includes(run.status)
+   ?(cap.can_approve?`<button class="btn primary" data-sbx="approve" data-run="${run.id}">Approve &amp; spawn</button>`
+     :`<button class="btn primary" disabled title="Workspace owner/admin approves">Approve (owner) &amp; spawn</button>`)
+   :'';
+  return `<div class="sbx-planbox">
+   <p class="sbx-plan-title">Plan · ${run.count} subagent${run.count===1?'':'s'} in parallel · ${esc(run.status.replace('_',' '))}</p>
+   <ul class="sbx-plan-list">
+    <li>${run.agents.map(a=>`<b>${esc(a.name.split(' · ')[0].replace('Sandbox ',''))}</b> ${esc(a.name.split(' · ').slice(1).join(' · '))} on <b>${esc(a.branch)}</b>`).join(' · ')}</li>
+    <li>Each forks the clean platform harness into its own ephemeral sandbox; harness inside, parent only orchestrates.</li>
+    <li>Accounts are scoped OAuth/vault grants per user — local sessions/cookies are never copied into a sandbox.</li>
+   </ul>
+   <p class="sbx-meta">${esc(run.repo)} · TTL ${run.ttl_minutes} min (${esc(ttlLeft)}) · cap $${Number(run.budget_usd).toFixed(2)} · est $${Number(run.estimate_usd).toFixed(4)} · spent $${Number(run.spent_usd||0).toFixed(4)}</p>
    ${(run.blockers||[]).map(b=>`<p class="sbx-block">Blocked: ${esc(b)}</p>`).join('')}
-   ${agents}
-   <div class="actions">
-    ${['planned','pending_approval','blocked'].includes(run.status)&&cap.can_approve?`<button class="btn primary" data-sbx="approve" data-run="${run.id}">Approve &amp; spawn</button><button class="btn" data-sbx="reject" data-run="${run.id}">Reject</button>`:''}
-    ${run.status==='pending_approval'&&!cap.can_approve?'<span class="sbx-meta">Waiting for workspace admin/owner approval.</span>':''}
+   ${ri===0?controls:''}
+   <div class="actions">${approveBtn}
+    ${['planned','pending_approval','blocked'].includes(run.status)&&cap.can_approve?`<button class="btn" data-sbx="reject" data-run="${run.id}">Reject plan</button>`:''}
     ${run.status==='awaiting_merge_review'?`<button class="btn" data-sbx="merge_review" data-run="${run.id}">Merge review</button><button class="btn primary" data-sbx="merge_approve" data-run="${run.id}">Approve merge (no push)</button>`:''}
-    ${!['deleted','rejected','expired'].includes(run.status)?`<button class="btn" data-sbx="stop" data-run="${run.id}">Stop &amp; delete</button>`:''}
+    ${!['deleted','rejected','expired'].includes(run.status)?`<button class="btn" data-sbx="stop" data-run="${run.id}">Stop &amp; delete all</button>`:''}
    </div>
    ${(run.audit||[]).length?`<p class="sbx-meta">Audit: ${esc(run.audit.map(a=>a.action).join(' → '))}</p>`:''}
-  </div>`}).join('');
- box.innerHTML=`<p style="font-size:13.5px;color:var(--mut)">Parallel subagents in ephemeral Fly sandboxes — harness inside, logs and diffs streamed back, auto-deleted at TTL. You are <b>${esc(role)}</b>${cap.workspace_role?' · workspace '+esc(cap.workspace_role):''}.</p>
- ${blockers}${form}${runs||(role!=='anonymous'?'<p class="sbx-meta">No sandbox runs yet.</p>':'')}`;
+  </div>${agents}`}).join('');
+ box.innerHTML=`<p class="sbx-intro">Ask for a coding task. SpriteOps plans it, you approve caps and TTL, then subagents spin up in ephemeral Fly sandboxes with the harness inside, stream results back, merge-review, and delete themselves. You are <b>${esc(acting)}</b>${cap.workspace_role?' · workspace '+esc(cap.workspace_role):''}.</p>
+ ${blockers}${form}${runs||`<div class="sbx-planbox">${controls}<div class="sbx-empty"><b>No sandbox runs yet.</b><br>${role==='anonymous'?'Sign in to plan one — Sandbox A/B/C cards will appear here with real status, logs, budget and TTL. Nothing is simulated.':'Plan a task above — Sandbox A/B/C cards will appear here with real status, logs, budget, TTL and actions. Nothing is simulated.'}</div></div>`}`;
  box.querySelectorAll('[data-sbx]').forEach(b=>b.onclick=()=>{
   const k=b.dataset.sbx,run=b.dataset.run,agent=b.dataset.agent;
+  if(k==='viewdiff'){const card=b.closest('.sbx-agent'),diff=card&&card.querySelector('.sbx-diff');
+   if(diff){diff.hidden=!diff.hidden}else{sbxAct('collect',{run_id:run,agent_id:agent},'Sandbox diff')}return}
   if(k==='plan')sbxAct('plan',{task:document.getElementById('sbxTask').value,repo:document.getElementById('sbxRepo').value,count:+document.getElementById('sbxCount').value,ttl_minutes:+document.getElementById('sbxTtl').value,budget_usd:+document.getElementById('sbxBudget').value},'Sandbox plan');
   else if(k==='save_preferences')sbxAct('save_preferences',{count:+document.getElementById('sbxCount').value,ttl_minutes:+document.getElementById('sbxTtl').value,budget_usd:+document.getElementById('sbxBudget').value,require_approval:document.getElementById('sbxApproval').value==='1'},'Sandbox preferences saved');
   else sbxAct(k,{run_id:run,agent_id:agent},'Sandbox '+k.replace('_',' '));
@@ -2766,7 +2811,7 @@ function consolidate(name){
  const talk=document.getElementById('talkCard');
  if(name!=='overview'&&talk&&talk.parentElement!==app.parentElement)app.after(talk);
  const byTitle=t=>cards.find(c=>cardTitle(c).toLowerCase().includes(t));
- let left=null,right=null;
+ let left=null,right=null,extra=null;
  if(name==='overview'){
   const auto=byTitle('active automations'),logsC=byTitle('live agent logs');
   if(auto&&!auto.querySelector('.timeline')){
@@ -2857,8 +2902,11 @@ function consolidate(name){
     let _shown=0;_hist.querySelectorAll('.item').forEach(it=>{const bad=/Failed/.test(it.textContent);
      it.style.display=((b.dataset.f==='all'||(b.dataset.f==='errors')===bad)&&_shown<6)?(_shown++,''):'none'});
      let _e=_hist.querySelector('.act-empty');if(!_e){_e=el('div','item act-empty','<b>Nothing here</b><p>No matching runs yet.</p>');_hist.appendChild(_e)}_e.style.display=_shown?'none':''})}
-  left=tabCard([{label:'History',node:_hist},{label:'Sandboxes',node:byTitle('ephemeral')},{label:'Phases',node:byTitle('wake phases')}]);
-  right=detailCard('This run',[el('div','',`<div class="kv"><span>Phase</span><b>${esc(phaseLabel())}</b></div><div class="kv"><span>Isolation</span><b>Scrubbed env · hard timeout</b></div><div class="kv"><span>Patch drafts</span><b>Review first, never auto-applied</b></div>`)]);
+  const _sbxJump=el('div','','<div class="item"><b>Ephemeral Subagent Sandboxes</b><p>The full sandboxes section is directly below on this page.</p></div><div class="actions"><button class="btn primary" type="button" id="sbxJump">Go to sandboxes</button></div>');
+  left=tabCard([{label:'History',node:_hist},{label:'Sandbox',node:_sbxJump},{label:'Phases',node:byTitle('wake phases')}]);
+  const _jb=_sbxJump.querySelector('#sbxJump');if(_jb)_jb.onclick=()=>{const t=document.getElementById('sandboxes');if(t)t.scrollIntoView({behavior:'smooth',block:'start'})};
+  extra=byTitle('ephemeral subagent sandboxes');
+  right=detailCard('This run',[el('div','',`<div class="kv"><span>Phase</span><b>${esc(phaseLabel())}</b></div><div class="kv"><span>Isolation</span><b>Scrubbed env · hard timeout</b></div><div class="kv"><span>Patch drafts</span><b>Review first, never auto-applied</b></div><div class="actions"><button class="btn" data-act="repro">Run Repro</button></div>`)]);
  }else if(name==='digest'){
   left=tabCard([{label:'Digest',node:byTitle('latest digest')},{label:'Draft thread',node:byTitle('draft thread')}]);
   right=detailCard('Approval',[byTitle('digest details')]);
@@ -2898,6 +2946,7 @@ function consolidate(name){
  grid.innerHTML='';
  if(left)grid.appendChild(left);
  if(right)grid.appendChild(right);
+ if(extra)grid.appendChild(extra);
  /* secondary buttons on single (non-tabbed) cards go into ⋯ */
  grid.querySelectorAll(':scope>.card').forEach(c=>{
   if(c.querySelector('.menu-wrap'))return;
