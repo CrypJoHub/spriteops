@@ -113,15 +113,14 @@ copied into sandbox disk, logs or UI, and secret-shaped env keys are
 refused. An unconnected provider is an honest blocked/fallback state, not a
 fake connection.
 
-What blocks an actual paid spawn today: the owner build budget
-(`SPRITEOPS_BUILD_BUDGET_USD`) is $0 and no clean harness checkpoint
-(`SPRITEOPS_SANDBOX_HARNESS_SPRITE` + `SPRITEOPS_SANDBOX_HARNESS_CHECKPOINT`,
-or `FLY_API_TOKEN` + `SPRITEOPS_SANDBOX_MACHINE_IMAGE`) is configured, so an
-approved plan lands in a real `blocked` state naming the exact next step
-instead of simulating a running sandbox. Raising the budget is an explicit
-owner spend decision; the agent never pays or adds a card. Ask/Talk:
-"spawn subagents to fix X in sandboxes", "sandbox status", "stop the
-sandboxes". API: `GET/POST /api/sandboxes`.
+What blocks an actual paid spawn today: approved spend budget is $0 and
+the platform clean-harness template is not ready yet. Count, TTL, budget
+cap, approval requirement and account connection are per-workspace
+preferences, changeable and saved in the app (Runs > Sandboxes, admin/
+owner); new plans prefill from them. The harness template is platform-
+preconfigured by the operator — users never configure checkpoints or
+env. (Operator note: platform readiness is wired through the
+SPRITEOPS_SANDBOX_HARNESS_* / SPRITEOPS_BUILD_BUDGET_USD service env.)
 
 ## API
 Route lock-down: anonymous visitors are read-only (demo state + chat
