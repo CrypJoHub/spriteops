@@ -148,7 +148,7 @@ class SandboxTest(unittest.TestCase):
                 "SPRITEOPS_SANDBOX_HARNESS_SPRITE": "",
                 "SPRITEOPS_SANDBOX_HARNESS_CHECKPOINT": ""}):
             blockers = sandboxes.blockers_for(3, 30, 1.0)
-            self.assertTrue(any("never fork the parent" in b
+            self.assertTrue(any("never the parent" in b
                                 for b in blockers))
 
     def test_lifecycle_spawn_logs_diff_merge_delete(self):

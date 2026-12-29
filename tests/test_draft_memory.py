@@ -24,7 +24,7 @@ class DraftMemory(unittest.TestCase):
         r = self.ask("make it shorter", history=hist)
         self.assertLess(len(r["answer"]), len(d["answer"]))
         r = self.ask("what's left before submission?")
-        self.assertIn("Before submission", r["answer"])
+        self.assertIn("Still to do before submission", r["answer"])
 
     def test_learning_isolation_correction_forget(self):
         a, b = "ws_test_a", "ws_test_b"

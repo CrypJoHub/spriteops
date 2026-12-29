@@ -85,8 +85,12 @@ class RouteLockdown(unittest.TestCase):
         for path, body in OWNER_ROUTES:
             code, _ = self.req("POST", path, body)
             self.assertEqual(code, 401, path)
-        for path, body in [("/api/build/plan", {"request": "build a page"}),
-                           ("/api/tts", {"text": "hi"}),
+        # Build plan is plan-only (no execution/owner data), same as Ask.
+        code, body = self.req("POST", "/api/build/plan",
+                              {"request": "build a page"})
+        self.assertEqual(code, 200)
+        self.assertIn("plan", json.loads(body))
+        for path, body in [("/api/tts", {"text": "hi"}),
                            ("/api/workspace", {"action": "watch_add",
                                                 "repo": "octo/hello"})]:
             code, _ = self.req("POST", path, body)
