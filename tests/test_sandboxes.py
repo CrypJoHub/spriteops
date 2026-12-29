@@ -103,7 +103,7 @@ class SandboxTest(unittest.TestCase):
     def test_plan_splits_caps_and_roles(self):
         data = sandboxes.create_plan(
             MEMBER, "Fix the webhook retry test, tighten mobile nav, "
-                    "document the guardrails")
+                    "document the guardrails", repo="acme/app")
         run = data["runs"][0]
         self.assertEqual(run["status"], "pending_approval")
         self.assertEqual(len(run["agents"]), 3)
@@ -114,7 +114,7 @@ class SandboxTest(unittest.TestCase):
         with self.assertRaises(PermissionError):
             sandboxes.create_plan(ANON, "fix things")
         # Viewer can request, cannot control.
-        v = sandboxes.create_plan(VIEWER, "fix the docs, test it")
+        v = sandboxes.create_plan(VIEWER, "fix the docs, test it", repo="acme/app")
         self.assertEqual(v["runs"][0]["status"], "pending_approval")
         with self.assertRaises(PermissionError):
             sandboxes.stop_delete(VIEWER, v["runs"][0]["id"])
@@ -154,7 +154,7 @@ class SandboxTest(unittest.TestCase):
     def test_lifecycle_spawn_logs_diff_merge_delete(self):
         data = sandboxes.create_plan(
             ADMIN, "Fix the webhook retry test, tighten mobile nav, "
-                   "document the guardrails")
+                   "document the guardrails", repo="acme/app")
         run_id = data["runs"][0]["id"]
         sandboxes.approve(ADMIN, run_id)
         run = wait_status(ADMIN, run_id, ("awaiting_merge_review",))
@@ -226,7 +226,7 @@ class SandboxTest(unittest.TestCase):
         ident = {"scope": "ws_sbx", "workspace_id": "ws_sbx",
                  "workspace_role": "member", "actor_id": "member1",
                  "github_login": "member1", "github_connected": True}
-        r = core.ask("spawn subagents to fix the retry test in sandboxes",
+        r = core.ask("spawn subagents to fix the retry test in sandboxes for acme/app",
                      {"login": "member1", "token": "x"},
                      actor_role="member", identity=ident)
         self.assertEqual(r["action"], "sandboxes")

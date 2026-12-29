@@ -29,7 +29,7 @@ class Preferences(unittest.TestCase):
         self.assertFalse(pref["editable"])  # member cannot change policy
         other = sandboxes.get_preferences(OTHER)
         self.assertEqual((other["count"], other["saved"]), (3, False))
-        data = sandboxes.create_plan(MEMBER, "fix nav, test it, document it")
+        data = sandboxes.create_plan(MEMBER, "fix nav, test it, document it", repo="acme/app")
         run = data["runs"][0]
         self.assertEqual((run["count"], run["ttl_minutes"],
                           run["budget_usd"], run["status"]),
