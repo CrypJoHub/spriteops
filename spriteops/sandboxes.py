@@ -8,6 +8,15 @@ running the harness image. The harness runs inside the sandbox; the
 parent only orchestrates, streams logs/results back, collects diffs for
 review, and deletes the sandbox at TTL/budget hard-stop.
 
+Coding harness: inside each sandbox the free brain (Pollinations ->
+LLM7, keyless, rate-limited) generates a bounded JSON patch from
+secret-filtered repo context; the harness validates paths/sizes/
+secrets, applies it, runs allowlisted compile/tests, and streams the
+real git diff back for merge review. Brain failure/rate-limit is an
+honest blocked state, never a fake patch; deterministic verify-only
+mode is labelled as such. Public or user-authorized accessible repos
+only; no push/PR.
+
 Preference model (mass users): default count, TTL, budget cap,
 approval requirement and account connection are per-workspace
 preferences, changeable in the app and saved per workspace. The clean
@@ -355,6 +364,14 @@ def capability(actor=None):
         or bool(cfg["machine_image"]),
         "build_budget_usd": cfg["build_budget_usd"],
         "spawn_blockers": blockers,
+        "coding_harness": ("Free-brain coding harness inside each "
+                           "sandbox: task + bounded repo context -> "
+                           "validated patch -> allowlisted tests -> "
+                           "real diff for merge review. Free brain is "
+                           "rate-limited; failure is honest blocked, "
+                           "never a fake patch. Public or "
+                           "user-authorized accessible repo only; "
+                           "no push/PR."),
         "subscription_rule": ("Scoped short-lived OAuth/vault grant "
                               "references only; local sessions/cookies "
                               "are never copied into a sandbox."),
@@ -649,7 +666,11 @@ def _run_agent(run, agent, retry=False):
                     except Exception:
                         pass
                 _log(run_id, agent_id, line)
-                if re.search(r"\btests?\b.*\b(fail|failed)\b", line, re.I):
+                if line.startswith("coding brain blocked") or \
+                        line.startswith("coding harness blocked"):
+                    _set_agent(agent_id, status="blocked",
+                               error=redact(line)[:500])
+                elif re.search(r"\btests?\b.*\b(fail|failed)\b", line, re.I):
                     _set_agent(agent_id, status="failed",
                                error=redact(line)[:300])
             elif ev.get("type") == "result":
@@ -669,7 +690,14 @@ def _run_agent(run, agent, retry=False):
     c.close()
     if cur and cur["status"] in ("deleted", "paused"):
         return
-    if failed or (cur and cur["status"] == "failed"):
+    if cur and cur["status"] == "blocked":
+        _set_agent(agent_id, status="blocked",
+                   error=agent.get("error") or failed,
+                   diff=diff, artifacts=json.dumps(artifacts)[:4000])
+        _log(run_id, agent_id,
+             "parent: coding brain blocked, no patch applied; "
+             "retry when the free brain recovers")
+    elif failed or (cur and cur["status"] == "failed"):
         _set_agent(agent_id, status="failed", error=failed or agent.get("error") or "",
                    diff=diff, artifacts=json.dumps(artifacts)[:4000])
         _log(run_id, agent_id,
@@ -699,6 +727,10 @@ def _refresh_run_status(run_id):
             a["status"] == "done" for a in agents) else "deleted"
         _set_run(run_id, status=status, finished_at=time.time())
         _remember_lesson(run, "completed; diffs await merge review")
+    elif any(s == "blocked" for s in statuses) and not any(
+            s in ACTIVE for s in statuses):
+        _set_run(run_id, status="blocked", finished_at=time.time())
+        _remember_lesson(run, "coding brain blocked; no patch applied")
     elif any(s == "failed" for s in statuses) and not any(
             s in ACTIVE for s in statuses):
         _set_run(run_id, status="failed", finished_at=time.time())
@@ -835,7 +867,7 @@ def retry(actor, run_id, agent_id):
     if agent["status"] not in ("failed", "blocked"):
         raise ValueError(f"Sandbox is {agent['status']}; retry is for "
                          "failed/blocked sandboxes.")
-    if run["status"] == "blocked":
+    if run["status"] == "blocked" and not agent.get("resource_kind"):
         return approve(actor, run_id)
     if not agent.get("resource_kind"):
         raise ValueError("No sandbox resource exists to retry in; "

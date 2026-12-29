@@ -1024,14 +1024,14 @@ def _submission_draft(st, style="", shorter=False, ctx=None):
                 "workspaces, roles and approvals.")
     return f"""Title: SpriteOps — The Autonomous DevOps & Build Agent on Fly Sprites
 
-Description: SpriteOps is a persistent personal agent living on a Fly.io Sprite. She sleeps to zero and wakes on HTTP, voice, or a repo trigger, then does real work: she watches GitHub repos through Fly connectors, diffs issues and pull requests against snapshots on her persistent disk, writes digests and build-in-public drafts, runs isolated repros, plans ephemeral subagent sandboxes (approval-gated, per-workspace count/TTL/budget preferences, merge review, never auto-merge), and builds and deploys sites and services inside prepaid Agent Plan caps — never spending or paying without explicit approval.
+Description: SpriteOps is a persistent personal agent living on a Fly.io Sprite. She sleeps to zero and wakes on HTTP, voice, or a repo trigger, then does real work: she watches GitHub repos through Fly connectors, diffs issues and pull requests against snapshots on her persistent disk, writes digests and build-in-public drafts, runs isolated repros, plans ephemeral subagent sandboxes where a free-brain coding harness writes a bounded validated patch, runs tests and returns the real diff (approval-gated, per-workspace count/TTL/budget preferences, merge review, never auto-merge/push; free brain rate-limited, failure is honest blocked), and builds and deploys sites and services inside prepaid Agent Plan caps — never spending or paying without explicit approval.
 
 What makes her different: state lives on the Sprite disk, so she remembers watchlists, runs, artifacts, hackathon checklists, and each workspace's preferences and corrections across sleeps. WorkOS sign-in gives every user their own workspace with roles, invites and approvals; anonymous visitors get a read-only demo, members act inside their workspace, and global controls stay owner-only. Talk to her hands-free, watch Live Agent Logs, or toggle Sweater Mode.
 
 Links: Live {demo} · Code github.com/{repo}
 Deadline: {deadline}
 
-Demo script (60-90s): 1) Cold Sprite wakes. 2) Wake & watch a repo — digest diffs, no spam on re-wake. 3) Runs page, Ephemeral Subagent Sandboxes section — plan subagents, approval gate, honest blocked state while spend/harness are not approved/ready. 4) Ask for a submission draft — she writes and saves it. 5) Sweater toggle, then sleep — idle cost zero.
+Demo script (60-90s): 1) Cold Sprite wakes. 2) Wake & watch a repo — digest diffs, no spam on re-wake. 3) Runs page, Ephemeral Subagent Sandboxes section — plan a coding task, approval gate, free-brain coding harness writes/tests a bounded patch in the sandbox, real diff for merge review. 4) Ask for a submission draft — she writes and saves it. 5) Sweater toggle, then sleep — idle cost zero.
 
 Post draft: I built SpriteOps for Fly.io Hack-mas: a personal agent on a Fly Sprite that sleeps to zero, wakes to watch my repos, drafts my updates, builds inside prepaid caps, and remembers what I teach her. Live: {demo} #Hackmas @flydotio
 
