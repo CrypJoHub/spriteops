@@ -168,6 +168,30 @@ class T(unittest.TestCase):
         finally:
             core.connectors_catalog, core.gateway_list = orig_cat, orig_gw
             core._probe, core.list_repos = orig_probe, orig_list
+    def test_repo_demo_is_watched_repos_own_homepage(self):
+        import io
+        orig_base, orig_open = core._gh_base_headers, core.urllib.request.urlopen
+        core._gh_base_headers = lambda user=None: ("https://api.github.com", {}, "test")
+        core._REPO_META_CACHE.clear()
+        def fake_open(req, timeout=0):
+            assert req.full_url.endswith("/repos/CrypJoHub/selfgraph")
+            return io.BytesIO(json.dumps({
+                "full_name": "CrypJoHub/selfgraph",
+                "homepage": "https://github.com/hydra-db/selfgraph",
+                "html_url": "https://github.com/CrypJoHub/selfgraph"}).encode())
+        core.urllib.request.urlopen = fake_open
+        try:
+            meta = core.repo_meta("CrypJoHub/selfgraph")
+        finally:
+            core._gh_base_headers = orig_base
+            core.urllib.request.urlopen = orig_open
+            core._REPO_META_CACHE.clear()
+        self.assertEqual(meta["homepage"], "https://github.com/hydra-db/selfgraph")
+        html = (Path(__file__).resolve().parent.parent / "static" / "index.html").read_text()
+        # No cross-repo fallback: another repo's hackathon row/demo must not leak in.
+        self.assertNotIn("hs.find(h=>h.repo===repo())||hs[0]", html)
+        self.assertNotIn("demo=h?h.demo_url:'https://spriteops-cal6v.sprites.app'", html)
+        self.assertIn("/api/repo-meta?repo=", html)
     def test_persistence(self):
         core.save_artifact("digest", "t", "body")
         c = core.db(); c.execute("INSERT INTO runs(ts,source,summary,artifact) VALUES(0,'test','s','a')"); c.commit(); c.close()
@@ -223,7 +247,8 @@ class FlyServiceShapeTests(unittest.TestCase):
             out = fc.rotate_github_oauth_secret("new-secret-value")
         finally:
             fc._raw_api = orig
-        self.assertEqual(out, {"updated": True, "env_keys_preserved": 3})
+        self.assertEqual(out, {"updated": True, "env_keys_preserved": 3,
+                               "env_keys_set": ["GITHUB_OAUTH_CLIENT_SECRET"]})
         self.assertNotIn("state", store["put"])
         self.assertEqual(store["put"]["env"]["SPRITEOPS_SECRET"], "keep-me")
         self.assertEqual(store["put"]["env"]["GITHUB_OAUTH_CLIENT_SECRET"],
