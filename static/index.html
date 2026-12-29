@@ -776,6 +776,20 @@ body:not(.sweater-on) .head-stats>span.needs-stat{position:relative}
 .needs-drop .need-tx span{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .needs-drop .need-row .btn{padding:9px 18px;font-size:11px}
 @media(max-width:720px){.needs-drop{width:min(92vw,420px);padding:6px 12px}.needs-drop .need-when{display:none}.needs-drop .need-ic{width:32px;height:32px}.needs-drop .need-tx b{font-size:12.5px}.needs-drop .need-row .btn{padding:8px 13px}}
+
+.sbx-form{display:grid;gap:8px;margin:10px 0}
+.sbx-form textarea,.sbx-form input,.sbx-form select{font:inherit;background:var(--surface,#fff);border:1px solid var(--line,#ddd);border-radius:10px;padding:9px 11px;width:100%;box-sizing:border-box;color:inherit}
+.sbx-row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+@media(max-width:560px){.sbx-row{grid-template-columns:1fr}}
+.sbx-run{border-top:1px solid var(--line,#e5e5e5);padding:12px 0}
+.sbx-agent{border:1px solid var(--line,#e5e5e5);border-radius:14px;padding:12px;margin:10px 0;animation:sbxIn .45s cubic-bezier(.22,1,.36,1)}
+@keyframes sbxIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.sbx-log{background:#0d1117;color:#c9d1d9;border-radius:10px;padding:10px;font-family:var(--mono,monospace);font-size:11.5px;line-height:1.55;white-space:pre-wrap;word-break:break-word;max-height:180px;overflow:auto;margin-top:8px}
+.sbx-diff{background:var(--surface,#f6f8fa);border:1px solid var(--line,#e5e5e5);border-radius:10px;padding:10px;font-family:var(--mono,monospace);font-size:11.5px;white-space:pre-wrap;word-break:break-word;margin-top:8px}
+.sbx-block{color:#b42318;font-size:13px;margin:6px 0}
+.sbx-meta{font-size:12.5px;color:var(--mut)}
+body.sweater-on .sbx-agent{animation:none}
+@media(prefers-reduced-motion:reduce){.sbx-agent{animation:none}}
 </style>
 
 
@@ -1845,10 +1859,7 @@ runs:{state:'repro',title:'Runs — Every wake, accounted for',sub:'Wake, search
  (DATA.runs.length?DATA.runs.slice(0,30).map(r=>[esc(r.summary),esc(fmtTs(r.ts)),esc(r.source),0,/FAILED|exit [^0]/.test(r.summary)?'Failed':'Done'])
   :[['No runs yet','Manual Wake on Overview runs a real watch.','Idle',0,'Ready']]),
  `<button class="btn primary" data-act="run">Run Watch</button>`)}</div>
-<div class="col"><div class="card"><h3>Reproduction Sandbox</h3>
-<div class="kv"><span>Isolation</span><b>Scrubbed env</b></div>
-<div class="kv"><span>Timeout</span><b>Hard limit</b></div>
-<div class="kv"><span>Patch drafts</span><b>Review first, never auto-applied</b></div>
+<div class="col"><div class="card"><h3>Ephemeral Subagents</h3><div id="sandboxPanel"><p style="font-size:13.5px;color:var(--mut)">Loading sandbox state…</p></div>
 <div class="actions"><button class="btn" data-act="repro">Run Repro</button></div></div></div>
 <div class="col"><div class="card"><h3>Wake Phases</h3>
 <div class="item"><b>Wake → Search</b><p>Sprite resumes on HTTP, repo checked via ${esc(DATA.mode)}.</p><div class="meta"><span>Phase</span><i>${esc(phaseLabel())}</i></div></div>
@@ -2133,7 +2144,7 @@ function route(){
  app.innerHTML=`<div class="view on">${v.html}</div>`;
  window.scrollTo(0,0);const ph=DATA.phase&&DATA.phase.name;
  const cur=document.body.dataset.state;setState(['speaking','listening'].includes(cur)?cur:(ph&&STATES[ph]?ph:v.state));bindActs(app);consolidate(name);syncSweater();syncStrip();
- loadRepos();loadConnectors();if(name==='settings'){bindFly(app);loadFly()}if(document.body.classList.contains('chat-max'))renderMaxLogs();
+ loadRepos();loadConnectors();loadSandboxes();if(name==='settings'){bindFly(app);loadFly()}if(document.body.classList.contains('chat-max'))renderMaxLogs();
  const hf=document.getElementById('hackForm');
  if(hf){hf.onsubmit=e=>{e.preventDefault();saveHack()};
   hf.querySelectorAll('[data-hack-check]');document.querySelectorAll('[data-hack-check]').forEach(c=>c.onchange=()=>saveHack())}
@@ -2556,6 +2567,78 @@ function renderWorkspace(d){
   else if(k==='reject')wsAct('reject',{id:+b.dataset.id},'Reject');
   else if(k==='forget')wsAct('forget_memory',{key:b.dataset.key},'Forget memory');
  });}
+
+async function sbxAct(action,extra,label){
+ try{const r=await fetch('/api/sandboxes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...(extra||{})})});
+  const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);
+  renderSandboxes(d);
+  const run=(d.runs||[])[0];
+  showStatus((label||'Sandboxes')+' — '+(run?('run '+run.status+'. '):'')+(run&&run.blockers&&run.blockers.length?run.blockers[0]:'success.'),run&&run.status==='blocked'?'failure':'success',{major:true});
+ }catch(e){showStatus((label||'Sandboxes')+' — failed: '+e.message,'failure',{major:true})}}
+function renderSandboxes(d){
+ const box=document.getElementById('sandboxPanel');if(!box)return;
+ const cap=d.capability||{},role=cap.role||'anonymous';
+ const blockers=(cap.spawn_blockers||[]).map(b=>`<p class="sbx-block">Blocked: ${esc(b)}</p>`).join('');
+ const form=role==='anonymous'
+  ?'<p style="font-size:13.5px;color:var(--mut)">Read-only. Sign in with WorkOS or connect GitHub to request ephemeral subagent sandboxes. Nothing runs for anonymous visitors.</p>'
+  :`<div class="sbx-form">
+    <textarea id="sbxTask" rows="3" placeholder="Coding task — comma-separated parts split across subagents" aria-label="Sandbox task"></textarea>
+    <input id="sbxRepo" value="CrypJoHub/spriteops" aria-label="Repo">
+    <div class="sbx-row">
+     <select id="sbxCount" aria-label="Sandboxes"><option value="2">2 sandboxes</option><option value="3" selected>3 sandboxes</option></select>
+     <select id="sbxTtl" aria-label="TTL"><option value="15">TTL 15 min</option><option value="30" selected>TTL 30 min</option><option value="60">TTL 60 min</option></select>
+     <select id="sbxBudget" aria-label="Budget cap"><option value="0.5">Cap $0.50</option><option value="1" selected>Cap $1</option><option value="2">Cap $2</option></select>
+    </div>
+    <button class="btn primary" data-sbx="plan">${cap.can_approve?'Plan sandboxes':'Request sandboxes'}</button>
+    <p class="sbx-meta">Max 3 concurrent · TTL auto-stop/delete · budget hard-stop · harness inside each sandbox · diffs merge only after review. ${esc(cap.subscription_rule||'')}</p>
+   </div>`;
+ const runs=(d.runs||[]).map(run=>{
+  const agents=run.agents.map(a=>`<div class="sbx-agent">
+    <div class="kv"><span><b>${esc(a.name)}</b> · ${esc(a.branch)}</span><b>${esc(a.status)}</b></div>
+    <p class="sbx-meta">${esc(a.task)}</p>
+    <div class="kv"><span>Resource</span><b>${esc(a.resource_name||'not created')}</b></div>
+    <div class="kv"><span>Account</span><b>${esc(a.account_state)}</b></div>
+    <div class="kv"><span>Spent</span><b>$${Number(a.spent_usd||0).toFixed(4)}</b></div>
+    ${a.error?`<p class="sbx-block">${esc(a.error)}</p>`:''}
+    ${a.logs&&a.logs.length?`<div class="sbx-log">${esc(a.logs.join('\n'))}</div>`:''}
+    ${a.diff?`<div class="sbx-diff">${esc(a.diff)}</div>`:''}
+    ${a.artifacts&&a.artifacts.length?`<p class="sbx-meta">Artifacts: ${esc(a.artifacts.join(', '))}</p>`:''}
+    <div class="actions">
+     ${a.status==='running'?`<button class="btn" data-sbx="pause" data-run="${run.id}" data-agent="${a.id}">Pause</button>`:''}
+     ${a.status==='paused'?`<button class="btn" data-sbx="resume" data-run="${run.id}" data-agent="${a.id}">Resume</button>`:''}
+     ${a.status==='failed'?`<button class="btn" data-sbx="retry" data-run="${run.id}" data-agent="${a.id}">Retry</button>`:''}
+     ${['done','failed'].includes(a.status)?`<button class="btn" data-sbx="collect" data-run="${run.id}" data-agent="${a.id}">Collect diff</button>`:''}
+    </div></div>`).join('');
+  const ttl=run.expires_at?Math.max(0,Math.round((run.expires_at-Date.now()/1000)/60))+' min left':'not started';
+  return `<div class="sbx-run">
+   <div class="kv"><span><b>${esc(run.task)}</b></span><b>${esc(run.status)}</b></div>
+   <p class="sbx-meta">${esc(run.repo)} · ${run.count} sandboxes · TTL ${run.ttl_minutes} min (${ttl}) · cap $${Number(run.budget_usd).toFixed(2)} · est $${Number(run.estimate_usd).toFixed(4)} · spent $${Number(run.spent_usd||0).toFixed(4)}</p>
+   ${(run.blockers||[]).map(b=>`<p class="sbx-block">Blocked: ${esc(b)}</p>`).join('')}
+   ${agents}
+   <div class="actions">
+    ${['planned','pending_approval','blocked'].includes(run.status)&&cap.can_approve?`<button class="btn primary" data-sbx="approve" data-run="${run.id}">Approve &amp; spawn</button><button class="btn" data-sbx="reject" data-run="${run.id}">Reject</button>`:''}
+    ${run.status==='pending_approval'&&!cap.can_approve?'<span class="sbx-meta">Waiting for workspace admin/owner approval.</span>':''}
+    ${run.status==='awaiting_merge_review'?`<button class="btn" data-sbx="merge_review" data-run="${run.id}">Merge review</button><button class="btn primary" data-sbx="merge_approve" data-run="${run.id}">Approve merge (no push)</button>`:''}
+    ${!['deleted','rejected','expired'].includes(run.status)?`<button class="btn" data-sbx="stop" data-run="${run.id}">Stop &amp; delete</button>`:''}
+   </div>
+   ${(run.audit||[]).length?`<p class="sbx-meta">Audit: ${esc(run.audit.map(a=>a.action).join(' → '))}</p>`:''}
+  </div>`}).join('');
+ box.innerHTML=`<p style="font-size:13.5px;color:var(--mut)">Parallel subagents in ephemeral Fly sandboxes — harness inside, logs and diffs streamed back, auto-deleted at TTL. You are <b>${esc(role)}</b>${cap.workspace_role?' · workspace '+esc(cap.workspace_role):''}.</p>
+ ${blockers}${form}${runs||(role!=='anonymous'?'<p class="sbx-meta">No sandbox runs yet.</p>':'')}`;
+ box.querySelectorAll('[data-sbx]').forEach(b=>b.onclick=()=>{
+  const k=b.dataset.sbx,run=b.dataset.run,agent=b.dataset.agent;
+  if(k==='plan')sbxAct('plan',{task:document.getElementById('sbxTask').value,repo:document.getElementById('sbxRepo').value,count:+document.getElementById('sbxCount').value,ttl_minutes:+document.getElementById('sbxTtl').value,budget_usd:+document.getElementById('sbxBudget').value},'Sandbox plan');
+  else sbxAct(k,{run_id:run,agent_id:agent},'Sandbox '+k.replace('_',' '));
+ });
+ const active=(d.runs||[]).some(r=>['running'].includes(r.status));
+ clearTimeout(window._sbxPoll);
+ if(active&&document.getElementById('sandboxPanel'))window._sbxPoll=setTimeout(loadSandboxes,4000);
+}
+async function loadSandboxes(){
+ const box=document.getElementById('sandboxPanel');if(!box)return;
+ try{const r=await fetch('/api/sandboxes');const d=await r.json();
+  if(!r.ok)throw new Error(d.error||r.status);renderSandboxes(d);
+ }catch(e){box.innerHTML='<p class="sbx-block">Sandbox state unavailable: '+esc(e.message)+'</p>'}}
 async function loadWorkspace(){
  const box=document.getElementById('workspacePanel');if(!box)return;
  if(!(window._me&&window._me.workos&&window._me.workos.user))return;
@@ -2770,7 +2853,7 @@ function consolidate(name){
     let _shown=0;_hist.querySelectorAll('.item').forEach(it=>{const bad=/Failed/.test(it.textContent);
      it.style.display=((b.dataset.f==='all'||(b.dataset.f==='errors')===bad)&&_shown<6)?(_shown++,''):'none'});
      let _e=_hist.querySelector('.act-empty');if(!_e){_e=el('div','item act-empty','<b>Nothing here</b><p>No matching runs yet.</p>');_hist.appendChild(_e)}_e.style.display=_shown?'none':''})}
-  left=tabCard([{label:'History',node:_hist},{label:'Sandbox',node:byTitle('reproduction')},{label:'Phases',node:byTitle('wake phases')}]);
+  left=tabCard([{label:'History',node:_hist},{label:'Sandboxes',node:byTitle('ephemeral')},{label:'Phases',node:byTitle('wake phases')}]);
   right=detailCard('This run',[el('div','',`<div class="kv"><span>Phase</span><b>${esc(phaseLabel())}</b></div><div class="kv"><span>Isolation</span><b>Scrubbed env · hard timeout</b></div><div class="kv"><span>Patch drafts</span><b>Review first, never auto-applied</b></div>`)]);
  }else if(name==='digest'){
   left=tabCard([{label:'Digest',node:byTitle('latest digest')},{label:'Draft thread',node:byTitle('draft thread')}]);
