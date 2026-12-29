@@ -822,6 +822,11 @@ body.sweater-on .sbx-rolepill .sbx-thumb{transition:none}
 .sbx-pill.awaiting{background:var(--well,#f2f2f4);color:var(--mut)}
 .sbx-agent.awaiting{border-style:dashed}
 .sbx-meta{font-size:12.5px;color:var(--mut)}
+.sbx-history{border:1px solid var(--line,#e5e5e5);border-radius:18px;padding:14px 18px;margin-top:16px}
+.sbx-history>summary{cursor:pointer;font-weight:600;list-style:none}
+.sbx-history>summary::-webkit-details-marker{display:none}
+.sbx-history>summary:after{content:'▸';float:right;color:var(--mut)}
+.sbx-history[open]>summary:after{content:'▾'}
 body.sweater-on .sbx-agent{animation:none}
 @media(prefers-reduced-motion:reduce){.sbx-agent{animation:none}}
 </style>
@@ -2611,7 +2616,7 @@ async function sbxAct(action,extra,label){
  try{const r=await fetch('/api/sandboxes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...(extra||{})})});
   const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);
   renderSandboxes(d);
-  const run=(d.runs||[])[0];
+  const run=(d.runs||[])[0]||(d.history||[])[0];
   showStatus((label||'Sandboxes')+' — '+(run?('run '+run.status+'. '):'')+(run&&run.blockers&&run.blockers.length?run.blockers[0]:'success.'),run&&run.status==='blocked'?'failure':'success',{major:true});
  }catch(e){showStatus((label||'Sandboxes')+' — failed: '+e.message,'failure',{major:true})}}
 function renderSandboxes(d){
@@ -2649,7 +2654,7 @@ function renderSandboxes(d){
  const form=`<div class="sbx-taskrow"><input id="sbxTask" placeholder="Coding task — comma-separated parts split across subagents" aria-label="Sandbox task" ${pAnon?'disabled':''}><button class="btn primary" data-sbx="${canPlan?'plan':'signin'}">${pMember&&canPlan?'Request plan':'Plan it'}</button></div>
   ${anon?`<div class="sbx-signin" id="sbxSignin" hidden><span>${realAnon?'Sign in to plan sandboxes — nothing runs for anonymous visitors.':'Anonymous preview is read-only — switch to Member or Owner to plan.'}</span>${realAnon?'<button class="btn primary" data-sbx="workos">Sign in with WorkOS</button><button class="btn" data-sbx="github">Connect GitHub</button>':''}</div>`:''}
   <div class="sbx-taskrow sbx-reporow"><input id="sbxRepo" value="${realAnon?'':esc(selectedRepo||'')}" placeholder="${realAnon?'Sign in to choose your repo':'owner/name — your repo'}" aria-label="Repo" ${anon?'disabled':''}><button class="btn" data-sbx="save_preferences" ${canSaveUI?'':'disabled title="'+(pAnon?'Anonymous preview is read-only':realAnon?'Sign in first':'Workspace admin/owner only')+'"'}>Save as workspace defaults</button></div>`;
- const runs=(d.runs||[]).map((run,ri)=>{
+ const renderRun=(run,ri,inMain)=>{
   const perCap=Number(run.budget_usd)/Math.max(1,run.count);
   const ttlLeft=run.expires_at?Math.max(0,Math.round((run.expires_at-Date.now()/1000)/60))+':00 left':run.ttl_minutes+' min TTL';
   const agents='<div class="sbx-agents">'+run.agents.map(a=>{
@@ -2667,8 +2672,8 @@ function renderSandboxes(d){
     ${a.diff?`<div class="sbx-diff" hidden>${esc(a.diff)}</div>`:''}
     ${a.artifacts&&a.artifacts.length?`<p class="sbx-meta">Artifacts: ${esc(a.artifacts.join(', '))}</p>`:''}
     <div class="actions">
-     ${a.status==='paused'?`<button class="btn" data-sbx="resume" data-run="${run.id}" data-agent="${a.id}" ${canActUI?'':'disabled title="Read-only in this role"'}>Resume</button>`:`<button class="btn" data-sbx="pause" data-run="${run.id}" data-agent="${a.id}" ${a.status==='running'&&canActUI?'':'disabled'}>Pause</button>`}
-     <button class="btn" data-sbx="stop" data-run="${run.id}" data-agent="${a.id}" ${!['deleted','rejected','expired'].includes(a.status)&&canActUI?'':'disabled'}>Stop &amp; delete</button>
+     ${inMain?(a.status==='paused'?`<button class="btn" data-sbx="resume" data-run="${run.id}" data-agent="${a.id}" ${canActUI?'':'disabled title="Read-only in this role"'}>Resume</button>`:`<button class="btn" data-sbx="pause" data-run="${run.id}" data-agent="${a.id}" ${a.status==='running'&&canActUI?'':'disabled'}>Pause</button>`):''}
+     ${inMain?`<button class="btn" data-sbx="stop" data-run="${run.id}" data-agent="${a.id}" ${!['deleted','rejected','expired'].includes(a.status)&&canActUI?'':'disabled'}>Stop &amp; delete</button>`:''}
      <button class="btn" data-sbx="viewdiff" data-run="${run.id}" data-agent="${a.id}">View diff</button>
      ${a.status==='failed'?`<button class="btn primary" data-sbx="retry" data-run="${run.id}" data-agent="${a.id}" ${canActUI?'':'disabled title="Read-only in this role"'}>Retry</button>`:''}
     </div></div>`}).join('')+'</div>';
@@ -2689,14 +2694,21 @@ function renderSandboxes(d){
    </ul>
    <p class="sbx-meta">${esc(run.repo)} · TTL ${run.ttl_minutes} min (${esc(ttlLeft)}) · cap $${Number(run.budget_usd).toFixed(2)} · est $${Number(run.estimate_usd).toFixed(4)} · spent ${fmtUsd(run.spent_usd||0)}</p>
    ${blockerLine(run.blockers)}
-   ${ri===0?controls:''}
-   <div class="actions">${approveBtn}${rejectBtn}
-    ${approveReason?`<span class="sbx-meta">${esc(approveReason)}.</span>`:''}
+   ${inMain&&ri===0?controls:''}
+   <div class="actions">${inMain?approveBtn+rejectBtn:''}
+    ${inMain&&approveReason?`<span class="sbx-meta">${esc(approveReason)}.</span>`:''}
     ${run.status==='awaiting_merge_review'?`<button class="btn" data-sbx="merge_review" data-run="${run.id}" ${canActUI?'':'disabled title="Read-only in this role"'}>Merge review</button><button class="btn primary" data-sbx="merge_approve" data-run="${run.id}" ${canApproveUI?'':'disabled title="Owner approval required"'}>Approve merge (no push)</button>`:''}
-    ${!['deleted','rejected','expired'].includes(run.status)?`<button class="btn" data-sbx="stop" data-run="${run.id}" ${canActUI?'':'disabled title="Read-only in this role"'}>Stop &amp; delete all</button>`:''}
+    ${inMain&&!['deleted','rejected','expired'].includes(run.status)?`<button class="btn" data-sbx="stop" data-run="${run.id}" ${canActUI?'':'disabled title="Read-only in this role"'}>Stop &amp; delete all</button>`:''}
    </div>
    ${(run.audit||[]).length?`<p class="sbx-meta">Audit: ${esc(run.audit.map(a=>a.action).join(' → '))}</p>`:''}
-  </div>${agents}`}).join('');
+  </div>${agents}`};
+ const mainRuns=(d.runs||[]).filter(r=>!['deleted','rejected','expired','merge_approved','done','completed'].includes(r.status));
+ const histRuns=[...(d.history||[]),...(d.runs||[]).filter(r=>['deleted','rejected','expired','merge_approved','done','completed'].includes(r.status))];
+ const runs=mainRuns.map((run,ri)=>renderRun(run,ri,true)).join('');
+ const history=histRuns.length?`<details class="sbx-history"><summary>Sandbox history · ${d.history_count!=null?d.history_count:histRuns.length} finished run${histRuns.length===1?'':'s'}</summary>
+   <p class="sbx-meta">Deleted, completed and rejected runs live here, collapsed, so they never litter the main section. Diffs, artifacts and audit are retained until history is cleared.</p>
+   <div class="actions"><button class="btn" data-sbx="clear_history" ${canApproveUI?'':'disabled title="'+(pAnon?'Anonymous preview is read-only':realAnon?'Sign in first':'Workspace admin/owner only')+'"'}>Clear history</button>${canApproveUI?'':'<span class="sbx-meta">Clearing history needs workspace admin/owner.</span>'}</div>
+   ${histRuns.map((run,ri)=>renderRun(run,ri,false)).join('')}</details>`:'';
  box.innerHTML=`<p class="sbx-intro">Ask for a coding task. SpriteOps plans it, you approve caps and TTL, then subagents spin up in ephemeral Fly sandboxes where a free-brain coding harness writes a bounded patch, runs tests, streams the real diff back for merge-review, and deletes itself. Free brain is rate-limited; failure is honest blocked, never a fake patch. You are <b>${esc(acting)}</b>${cap.workspace_role?' · workspace '+esc(cap.workspace_role):''}${preview!==acting?` · previewing <b>${esc(preview)}</b>`:''}.</p>
  ${blockers}${form}${runs||`<div class="sbx-planbox">
    <p class="sbx-plan-title">Plan · awaiting task</p>
@@ -2707,7 +2719,7 @@ function renderSandboxes(d){
    </ul>
    ${controls}
    <div class="actions"><button class="btn primary" disabled title="${realAnon?'Sign in and plan a task first':'Plan a task first'}">Approve${pOwner?'':' (owner)'} &amp; spawn</button><button class="btn" disabled title="${realAnon?'Sign in and plan a task first':'Plan a task first'}">Reject plan</button><span class="sbx-meta">${realAnon?'Sign in and plan a task first.':pAnon?'Anonymous preview is read-only.':'Plan a task first.'} Nothing is simulated.</span></div>
-  </div><p class="sbx-meta">Sandbox cards appear here after you set a plan — exactly the number of sandboxes you selected (1, 2 or 3).</p>`}`;
+  </div><p class="sbx-meta">Sandbox cards appear here after you set a plan — exactly the number of sandboxes you selected (1, 2 or 3).</p>`}${history}`;
  Object.entries(_fv).forEach(([id,v])=>{const el=document.getElementById(id);if(el&&v!=='')el.value=v});
  requestAnimationFrame(()=>{const th=box.querySelector('.sbx-thumb');if(th)th.style.transform='translateX('+(+th.dataset.to*100)+'%)'});
  box.querySelectorAll('[data-sbxrole]').forEach(b=>{
@@ -2732,7 +2744,7 @@ function renderSandboxes(d){
   else if(k==='save_preferences')sbxAct('save_preferences',{count:+document.getElementById('sbxCount').value,ttl_minutes:+document.getElementById('sbxTtl').value,budget_usd:+document.getElementById('sbxBudget').value,require_approval:document.getElementById('sbxApproval').value==='1'},'Sandbox preferences saved');
   else sbxAct(k,{run_id:run,agent_id:agent},'Sandbox '+k.replace('_',' '));
  });
- const active=(d.runs||[]).some(r=>['running'].includes(r.status));
+ const active=(d.runs||[]).some(r=>['running','spawning'].includes(r.status));
  clearTimeout(window._sbxPoll);
  if(active&&document.getElementById('sandboxPanel'))window._sbxPoll=setTimeout(loadSandboxes,4000);
 }
