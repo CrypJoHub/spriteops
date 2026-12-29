@@ -73,17 +73,18 @@ def synthesize(text, voice_id=None):
     voices = [picked] + [v for v in FALLBACKS if v != picked]
     now = time.time()
     ordered = [v for v in voices if _failed_until.get(v, 0) <= now] or voices
-    # Any cached voice beats a fresh synthesis wait.
-    for voice in ordered:
+    # Any cached voice beats a fresh synthesis wait, even one whose
+    # synthesis recently failed (the cache needs no network).
+    for voice in voices:
         path = _cache_path(voice, text, rate, pitch)
-        if path.is_file() and path.stat().st_size > 1000:
+        if path.is_file() and path.stat().st_size >= 1000:
             LAST_VOICE = voice
             return path.read_bytes(), True
     errors = []
     if True:  # no global lock: one slow synthesis must not block other replies
         for voice in ordered:
             path = _cache_path(voice, text, rate, pitch)
-            if path.is_file() and path.stat().st_size > 1000:
+            if path.is_file() and path.stat().st_size >= 1000:
                 LAST_VOICE = voice
                 return path.read_bytes(), True
             try:

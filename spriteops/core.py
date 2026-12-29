@@ -6,8 +6,8 @@ ever sits on disk. Locally, set GITHUB_CONNECTOR_URL (gateway base) or
 GITHUB_TOKEN (direct api.github.com) in the environment only.
 Without either, watches fail honestly: GitHub not connected.
 """
-import difflib, hashlib, json, os, re, sqlite3, subprocess, time, urllib.request
-from . import brain as _brain, builder as _builder
+import datetime as _dt, difflib, hashlib, json, os, re, sqlite3, subprocess, time, urllib.error, urllib.parse, urllib.request
+from . import brain as _brain, builder as _builder, flycontrol as _fly
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -93,6 +93,8 @@ def log_activity(kind, detail="", status="done"):
     log_event(kind, detail)
 
 def activity_feed(limit=50):
+    try: auto_stop_due()  # TTL enforcement on wake/read, sprite sleeps otherwise
+    except Exception: pass
     c=db(); rows=[dict(r) for r in c.execute(
         "SELECT * FROM activity ORDER BY id DESC LIMIT ?",(limit,)).fetchall()]
     builds=[dict(r) for r in c.execute("SELECT * FROM builds ORDER BY id DESC LIMIT 20").fetchall()]
@@ -135,8 +137,13 @@ def set_phase(name, detail="", repo=None):
     return dict(_phase)
 def phase():
     _load_phase()
-    if _phase["name"] in ("awake", "done", "listening", "speaking") and \
-            time.time() - _phase["ts"] > AWAKE_TTL:
+    # Any non-sleeping phase goes stale: a crashed scan must not leave
+    # her "searching" forever.
+    age = time.time() - _phase["ts"]
+    if _phase["name"] in ("searching", "writing", "waking", "repro") and age > 150:
+        # A working phase this old is a hung/abandoned request, not "live".
+        set_phase("error", "That request timed out. Ask me again.")
+    elif _phase["name"] != "sleeping" and age > AWAKE_TTL:
         set_phase("sleeping", "Idle")
     return dict(_phase)
 
@@ -147,6 +154,8 @@ def connector_mode():
 
 def fetch_repo(repo):
     """Issues+PRs for owner/name. Real API when connector/token present."""
+    if not isinstance(repo, str) or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+        raise ValueError("repo must be owner/name")
     mode = connector_mode()
     if mode == "not-connected":
         raise RuntimeError("GitHub not connected. Connect GitHub to run a real watch.")
@@ -190,12 +199,12 @@ def make_digest(repo, items, diff, mode):
             lines += [f"- [{i['kind']} #{i['number']}] {i['title']} ({i['state']}) {i['url']}"
                       for i in diff[name]] + [""]
     if not any(diff.values()):
-        lines.append("No changes since last wake. Back to sleep.")
+        lines.append("No issue/PR changes since last wake. (This digest does not measure commits or live deploys.) Back to sleep.")
     return "\n".join(lines)
 
 def make_thread(repo, diff):
     n = sum(len(v) for v in diff.values())
-    posts = [f"SpriteOps woke up, checked {repo}, found {n} change(s), saved the artifacts, went back to sleep. 🧦"]
+    posts = [f"SpriteOps woke up, checked {repo} issues/PRs, found {n} issue/PR change(s), saved the artifacts, went back to sleep. 🧦"]
     for name in ("new", "changed", "closed"):
         for i in diff[name][:4]:
             posts.append(f"{name}: {i['kind']} #{i['number']} — {i['title']}\n{i['url']}")
@@ -213,6 +222,9 @@ def save_artifact(kind, title, body, log=False):
 
 def watch(repo, source="schedule"):
     """One wake cycle: fetch, diff vs last snapshot, persist, digest."""
+    if not isinstance(repo, str) or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+        raise ValueError("repo must be owner/name")
+    if not isinstance(source, str): source = "manual"
     set_phase("waking", "Sprite resuming", repo)
     try:
         return _watch(repo, source)
@@ -239,9 +251,9 @@ def _watch(repo, source="schedule"):
     c = db()
     c.execute("INSERT INTO runs(ts,source,summary,artifact) VALUES(?,?,?,?)",
               (time.time(), source,
-               f"{repo}: {sum(len(v) for v in diff.values())} change(s) via {mode}", art))
+               f"{repo}: {sum(len(v) for v in diff.values())} issue/PR change(s) via {mode}", art))
     c.commit(); c.close()
-    set_phase("done", f"Awake. Last run done, {sum(len(v) for v in diff.values())} change(s), artifact saved", repo)
+    set_phase("done", f"Awake. Last run done, {sum(len(v) for v in diff.values())} issue/PR change(s), artifact saved", repo)
     result = {"repo": repo, "mode": mode, "items": items, "diff": diff,
             "digest": digest, "thread": thread, "artifact": art, "phase": phase()}
     try:
@@ -253,6 +265,8 @@ def _watch(repo, source="schedule"):
 
 def run_repro(name, script, timeout=15):
     """Isolated reproduction: scrubbed env, sandbox cwd, hard timeout."""
+    if not isinstance(name, str) or not isinstance(script, str):
+        raise ValueError("name and script must be strings")
     db(); set_phase("repro", f"Running {name} in isolated sandbox")
     safe = re.sub(r"[^a-z0-9_-]+", "-", name.lower())[:40] or "repro"
     work = SANDBOX / safe; work.mkdir(parents=True, exist_ok=True)
@@ -274,12 +288,17 @@ def run_repro(name, script, timeout=15):
 
 def draft_patch(title, before, after):
     """Patch DRAFT only — generated, saved, never auto-applied."""
+    title = title if isinstance(title, str) else "patch"
+    before = before if isinstance(before, str) else ""
+    after = after if isinstance(after, str) else ""
     diff = "".join(difflib.unified_diff(before.splitlines(True), after.splitlines(True),
                                          "a/file", "b/file"))
     body = f"# Patch draft: {title}\nStatus: DRAFT, not applied. Human review required.\n\n```diff\n{diff}```\n"
     return {"diff": diff, "artifact": save_artifact("patch-draft", title, body, log=True)}
 
 def state():
+    try: auto_stop_due()
+    except Exception: pass
     c = db()
     q = lambda s: [dict(r) for r in c.execute(s).fetchall()]
     one = lambda s: c.execute(s).fetchone()[0]
@@ -321,7 +340,7 @@ def state():
     c.close(); return out
 
 def add_watch(repo):
-    if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo or ""):
+    if not isinstance(repo, str) or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
         raise ValueError("repo must be owner/name")
     c = db(); cur = c.execute("INSERT OR IGNORE INTO watchlist VALUES(?,?)", (repo, time.time()))
     added = cur.rowcount > 0; c.commit(); c.close()
@@ -367,8 +386,13 @@ def _resolve_repo(q_raw, q, st, user):
     m = re.search(r"([\w.-]+/[\w.-]+)", q_raw)
     if m and not q_raw.lower().startswith("http"):
         return m.group(1).strip(".,!?"), []
+    if "spriteops" in q and re.search(
+            r"\b(repo|report|changes?|commits?|github|scan|check|status|digest|activity)\b", q):
+        return "CrypJoHub/spriteops", []
     cands = _repo_candidates(st, user)
-    hits = [c for c in cands if c.split("/")[-1].lower() in q or c.lower() in q]
+    hits = [c for c in cands
+            if re.search(r"(?<![\w.-])" + re.escape(c.split("/")[-1].lower()) + r"(?![\w.-])", q)
+            or re.search(r"(?<![\w./-])" + re.escape(c.lower()) + r"(?![\w./-])", q)]
     if len(hits) == 1:
         return hits[0], []
     if len(hits) > 1:
@@ -396,6 +420,14 @@ def _is_hackathon_repo_request(q):
                        r"show|add|watch|watchlist|track|monitor|scan|check|through)\b", q)
     return bool(repoish and action)
 
+def _is_concept_question(q):
+    """General-knowledge definition questions go to the brain, not to the
+    site intent that happens to share the noun ('what is a hackathon?')."""
+    return bool(re.match(
+        r"(what is|what's|what are|define|explain|tell me about)\s+"
+        r"(a\s+|an\s+|the\s+)?(hackathon|hack-mas|hackmas|digest|connectors?|"
+        r"oauth|tokens?|sweater mode)\b", q))
+
 def _save_context(patch):
     try:
         c = db(); row = c.execute("SELECT value FROM meta WHERE key='ask_context'").fetchone()
@@ -419,7 +451,428 @@ def _snapshot_for(repo_name):
                     (repo_name,)).fetchone(); c.close()
     return dict(row) if row else None
 
-def ask(question, user=None, history=None, confidence=None):
+# --- source-labelled repo reports: GitHub != live Sprite != watch scan ---
+# Africa/Lagos is UTC+1 year-round. Reports use Lagos calendar periods so
+# "today" matches Sethman's day, not the Sprite's UTC clock.
+WAT = _dt.timezone(_dt.timedelta(hours=1), "WAT")
+
+# Live-app change ledger for SpriteOps itself. Deploys happen outside the
+# Sprite, so GitHub/watch scans cannot see them; this ledger (plus file
+# mtimes and, for the owner, Fly checkpoints) is the live source. Add an
+# entry with every live deploy. Times are Africa/Lagos.
+LIVE_CHANGE_LEDGER = [
+    ("2026-12-28T12:51:57+01:00", "public GitHub repo published/cleaned"),
+    ("2026-12-28T18:00:00+01:00", "smart brain, builder and design fixes deployed live"),
+    ("2026-12-29T01:59:00+01:00", "all card/page/expander headers blue, full feature test fixes"),
+    ("2026-12-29T06:50:00+01:00", "Axill design pushed live, previous design checkpointed for revert"),
+    ("2026-12-29T07:06:00+01:00", "website-build stall fixed; Fly reference features verified"),
+    ("2026-12-29T07:21:00+01:00", "WorkOS configured and sign-in tested live"),
+    ("2026-12-29T07:38:00+01:00", "WorkOS multi-user workspace shipped live"),
+    ("2026-12-29T07:55:00+01:00", "route lock-down shipped live"),
+    ("2026-12-29T08:43:00+01:00", "premium motion pushed live"),
+    ("2026-12-29T09:11:00+01:00", "mascot logo and favicon pushed live"),
+    ("2026-12-29T09:57:00+01:00", "submission-draft hang fixed; progressive per-workspace learning shipped"),
+    ("2026-12-29T10:22:00+01:00", "repo reports source-labelled: GitHub vs live app vs watch scan"),
+]
+
+def _parse_dt(value):
+    if isinstance(value, (int, float)):
+        return _dt.datetime.fromtimestamp(value, _dt.timezone.utc)
+    if not value:
+        return None
+    try:
+        return _dt.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except Exception:
+        return None
+
+def _fmt_wat(value):
+    d = _parse_dt(value)
+    return d.astimezone(WAT).strftime("%d %b %Y %H:%M WAT") if d else "unknown"
+
+def _report_period(q, now=None):
+    """(start, end_exclusive, label) in Africa/Lagos for a report query."""
+    now = now or _dt.datetime.now(WAT)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=WAT)
+    now = now.astimezone(WAT)
+    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    q = (q or "").lower()
+    m = re.search(r"\b(?:last|past) (\d{1,3}) days?\b", q)
+    if m:
+        n = max(1, min(365, int(m.group(1))))
+        return today - _dt.timedelta(days=n - 1), today + _dt.timedelta(days=1), f"the last {n} days"
+    if "yesterday" in q:
+        return today - _dt.timedelta(days=1), today, "yesterday"
+    if "last week" in q:
+        mon = today - _dt.timedelta(days=today.weekday() + 7)
+        return mon, mon + _dt.timedelta(days=7), "last week"
+    if re.search(r"\b(this|within the|in the) week\b", q):
+        mon = today - _dt.timedelta(days=today.weekday())
+        return mon, today + _dt.timedelta(days=1), "this week"
+    if re.search(r"\b(this|within the|in the) month\b", q):
+        return today.replace(day=1), today + _dt.timedelta(days=1), "this month"
+    return today, today + _dt.timedelta(days=1), "today"
+
+def _gh_get(base, path, headers=None):
+    req = urllib.request.Request(base + path, headers={
+        "Accept": "application/vnd.github+json", "User-Agent": "SpriteOps",
+        **(headers or {})})
+    try:
+        with urllib.request.urlopen(req, timeout=12) as r:
+            return json.loads(r.read(3000000) or b"{}"), {
+                k.lower(): v for k, v in r.headers.items()}
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"GitHub HTTP {e.code}" +
+                           (" (rate limit or access)" if e.code in (403, 429) else ""))
+    except Exception as e:
+        raise RuntimeError(f"GitHub unavailable: {str(e)[:120]}")
+
+def _gh_pages(base, path, headers, max_pages=10):
+    out, sep = [], ("&" if "?" in path else "?")
+    for page in range(1, max_pages + 1):
+        data, _ = _gh_get(base, f"{path}{sep}per_page=100&page={page}", headers)
+        if not isinstance(data, list):
+            raise RuntimeError("GitHub returned an unexpected response")
+        out += data
+        if len(data) < 100:
+            break
+    return out
+
+def _repo_github_access(user, can_global):
+    """Access routes that never leak the owner connector to other users."""
+    if user and user.get("token"):
+        return [("https://api.github.com",
+                 {"Authorization": f"Bearer {user['token']}"},
+                 f"your connected GitHub ({user.get('login', 'you')})")]
+    routes = []
+    if can_global:
+        try:
+            base, hdr, source = _gh_base_headers(user)
+            routes.append((base, hdr, source))
+        except Exception:
+            pass
+    routes.append(("https://api.github.com", {}, "public GitHub"))
+    return routes
+
+_REPO_GITHUB_CACHE = {}
+def _fetch_repo_github(repo, start, end, user=None, can_global=False):
+    """Fresh GitHub facts for one repo/period. Raises, never fakes zero."""
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo or ""):
+        raise ValueError("repo must be owner/name")
+    cache_key = (repo.lower(), start.isoformat(), end.isoformat(),
+                 (user or {}).get("login") or ("owner" if can_global else "public"))
+    hit = _REPO_GITHUB_CACHE.get(cache_key)
+    if hit and time.time() - hit[0] < 120:
+        return hit[1]
+    last_err = None
+    for base, hdr, source in _repo_github_access(user, can_global):
+        try:
+            meta, _ = _gh_get(base, f"/repos/{repo}", hdr)
+            if not isinstance(meta, dict) or not meta.get("full_name"):
+                raise RuntimeError("GitHub repo metadata unavailable")
+            branch = meta.get("default_branch") or "main"
+            since = (start - _dt.timedelta(seconds=1)).astimezone(
+                _dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            until = end.astimezone(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            raw_commits = _gh_pages(
+                base, f"/repos/{repo}/commits?sha={urllib.parse.quote(branch)}"
+                      f"&since={since}&until={until}", hdr)
+            commits = []
+            for c in raw_commits:
+                when = _parse_dt(((c.get("commit") or {}).get("committer") or {}).get("date"))
+                if when and start <= when.astimezone(WAT) < end:
+                    commits.append({
+                        "sha": (c.get("sha") or "")[:7],
+                        "date": when.isoformat(),
+                        "message": ((c.get("commit") or {}).get("message") or "").splitlines()[0][:100]})
+            latest_raw, _ = _gh_get(
+                base, f"/repos/{repo}/commits?sha={urllib.parse.quote(branch)}&per_page=1", hdr)
+            latest = None
+            if isinstance(latest_raw, list) and latest_raw:
+                c = latest_raw[0]
+                latest = {"sha": (c.get("sha") or "")[:7],
+                          "date": ((c.get("commit") or {}).get("committer") or {}).get("date"),
+                          "message": ((c.get("commit") or {}).get("message") or "").splitlines()[0][:100]}
+            raw_items = _gh_pages(
+                base, f"/repos/{repo}/issues?state=all&sort=updated&direction=desc"
+                      f"&since={start.astimezone(_dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}", hdr)
+            def in_period(value):
+                d = _parse_dt(value)
+                return bool(d and start <= d.astimezone(WAT) < end)
+            items = [i for i in raw_items if in_period(i.get("updated_at"))]
+            prs = [i for i in items if i.get("pull_request")]
+            issues = [i for i in items if not i.get("pull_request")]
+            def counts(rows):
+                return {"updated": len(rows),
+                        "created": sum(1 for i in rows if in_period(i.get("created_at"))),
+                        "closed": sum(1 for i in rows if in_period(i.get("closed_at")))}
+            result = {"repo": meta["full_name"], "source": source, "branch": branch,
+                    "private": bool(meta.get("private")),
+                    "pushed_at": meta.get("pushed_at"), "updated_at": meta.get("updated_at"),
+                    "open_issues": meta.get("open_issues_count", 0),
+                    "commits": commits, "latest_commit": latest,
+                    "prs": counts(prs), "issues": counts(issues)}
+            _REPO_GITHUB_CACHE[cache_key] = (time.time(), result)
+            return result
+        except Exception as e:
+            last_err = e
+    raise RuntimeError(str(last_err or "GitHub unavailable"))
+
+def _checkpoint_rows(data):
+    rows = []
+    def walk(obj):
+        if isinstance(obj, dict):
+            when = obj.get("created_at") or obj.get("create_time") or obj.get("created")
+            if obj.get("id") and when:
+                rows.append({"id": str(obj["id"]), "created_at": when,
+                             "comment": str(obj.get("comment") or "")[:120]})
+            for v in obj.values():
+                walk(v)
+        elif isinstance(obj, list):
+            for v in obj:
+                walk(v)
+    walk(data)
+    seen, out = set(), []
+    for r in rows:
+        if r["id"] not in seen:
+            seen.add(r["id"]); out.append(r)
+    return out
+
+def _fetch_checkpoints():
+    if not _fly.configured():
+        return None
+    data = _fly.api("GET", f"/v1/sprites/{urllib.parse.quote(_fly.SPRITE)}/checkpoints")
+    return _checkpoint_rows(data)
+
+def _live_evidence(repo, start, end, can_global=False, entries=None,
+                   file_mtimes=None, checkpoint_data="fetch"):
+    """Live Sprite evidence. Only SpriteOps itself has a live ledger."""
+    if (repo or "").lower() != "crypjohub/spriteops":
+        return {"entries": [], "files": [], "checkpoints": None, "latest": None}
+    ledger = LIVE_CHANGE_LEDGER if entries is None else entries
+    in_period, latest = [], None
+    for when, label in ledger:
+        d = _parse_dt(when)
+        if not d:
+            continue
+        latest = max(latest, d) if latest else d
+        if start <= d.astimezone(WAT) < end:
+            in_period.append({"date": d.isoformat(), "label": label})
+    files = []
+    if file_mtimes is None:
+        file_mtimes = {}
+        for rel in ("spriteops/core.py", "spriteops/server.py", "spriteops/memory.py",
+                    "spriteops/workspace.py", "static/index.html", "static/favicon.png",
+                    "README.md"):
+            try:
+                file_mtimes[rel] = (ROOT / rel).stat().st_mtime
+            except OSError:
+                pass
+    for rel, ts in (file_mtimes or {}).items():
+        d = _parse_dt(ts)
+        if d:
+            latest = max(latest, d) if latest else d
+            if start <= d.astimezone(WAT) < end:
+                files.append({"path": rel, "date": d.isoformat()})
+    checkpoints = None
+    if checkpoint_data == "fetch":
+        if can_global:
+            try:
+                checkpoints = _fetch_checkpoints()
+            except Exception:
+                checkpoints = None
+    else:
+        checkpoints = checkpoint_data
+    period_checkpoints = None
+    if checkpoints is not None:
+        period_checkpoints = []
+        for c in checkpoints:
+            d = _parse_dt(c.get("created_at"))
+            if d:
+                latest = max(latest, d) if latest else d
+                if start <= d.astimezone(WAT) < end:
+                    period_checkpoints.append(c)
+    return {"entries": in_period, "files": files,
+            "checkpoints": period_checkpoints, "latest": latest}
+
+def _watch_evidence(repo):
+    c = db()
+    watched = bool(c.execute("SELECT 1 FROM watchlist WHERE repo=?", (repo,)).fetchone())
+    row = c.execute("SELECT digest,ts,payload FROM snapshots WHERE repo=? "
+                    "ORDER BY id DESC LIMIT 1", (repo,)).fetchone()
+    c.close()
+    if not row:
+        return {"watched": watched, "snapshot": None}
+    try:
+        items = json.loads(row["payload"] or "[]")
+    except Exception:
+        items = []
+    digest = row["digest"] or ""
+    changes = 0 if "No issue/PR changes" in digest or "No changes since last wake" in digest \
+        else len(re.findall(r"(?m)^- \[(?:issue|pr) #\d+\]", digest))
+    return {"watched": watched, "snapshot": {
+        "ts": row["ts"], "open": sum(1 for i in items if i.get("state") == "open"),
+        "total": len(items), "issue_pr_changes": changes}}
+
+def repo_report(repo, q="", user=None, can_global=False, now=None,
+                github_data=None, live_entries=None, file_mtimes=None,
+                checkpoint_data="fetch"):
+    """Truthful, source-labelled report. Never a bare 'zero changes'."""
+    start, end, label = _report_period(q, now)
+    period = (f"{label} ({start.strftime('%d %b %Y')}"
+              + (f" to {(end - _dt.timedelta(days=1)).strftime('%d %b %Y')}"
+                 if (end - start).days > 1 else "") + ", Africa/Lagos)")
+    lines = [f"Report on {repo} for {period}:"]
+    gh, gh_err = github_data, None
+    if gh is None:
+        try:
+            gh = _fetch_repo_github(repo, start, end, user, can_global)
+        except Exception as e:
+            gh_err = str(e)
+    if gh:
+        commits = gh.get("commits") or []
+        lines.append(
+            f"GitHub ({gh.get('source')}, branch {gh.get('branch')}): "
+            f"{len(commits)} commit(s), {gh['prs']['created']} PR(s) created / "
+            f"{gh['prs']['updated']} updated / {gh['prs']['closed']} closed, "
+            f"{gh['issues']['created']} issue(s) created / {gh['issues']['updated']} updated / "
+            f"{gh['issues']['closed']} closed; {gh.get('open_issues', 0)} open issue(s)/PR(s) total.")
+        if commits:
+            lines.append("Commits: " + "; ".join(
+                f"{c['sha']} {c['message']} ({_fmt_wat(c['date'])})" for c in commits[:5])
+                + (f"; and {len(commits) - 5} more." if len(commits) > 5 else "."))
+        latest = gh.get("latest_commit") or {}
+        lines.append(f"Latest GitHub push {_fmt_wat(gh.get('pushed_at'))}"
+                     + (f"; latest commit {latest.get('sha')} {latest.get('message')} "
+                        f"({_fmt_wat(latest.get('date'))})." if latest else "."))
+    else:
+        lines.append(f"GitHub: unavailable ({gh_err}). I am not reporting that as zero; "
+                     "connect GitHub or check the repo name/access and ask again.")
+    live = _live_evidence(repo, start, end, can_global, live_entries,
+                          file_mtimes, checkpoint_data)
+    if (repo or "").lower() == "crypjohub/spriteops":
+        if live["entries"] or live["files"] or live["checkpoints"]:
+            bits = []
+            if live["entries"]:
+                bits.append("; ".join(e["label"] for e in live["entries"]))
+            if live["checkpoints"] is not None:
+                bits.append(f"{len(live['checkpoints'])} Fly checkpoint(s) created"
+                            + (f" ({', '.join(c['id'] for c in live['checkpoints'])})"
+                               if live["checkpoints"] else ""))
+            if live["files"]:
+                bits.append("live app files changed: "
+                            + ", ".join(f["path"] for f in live["files"]))
+            lines.append("Live Sprite app: changed in this period — " + "; ".join(bits) + ".")
+        else:
+            lines.append("Live Sprite app: no ledger/checkpoint/file-mtime evidence "
+                         "recorded for this period (not proof nothing changed).")
+    watch = _watch_evidence(repo)
+    if watch["snapshot"]:
+        s = watch["snapshot"]
+        lines.append(
+            f"Watch scan (issue/PR snapshot only, not commits or deploys): "
+            f"{'on' if watch['watched'] else 'not on'} the global watchlist; latest snapshot "
+            f"{_fmt_wat(s['ts'])}, {s['open']} open / {s['total']} tracked, "
+            f"{s['issue_pr_changes']} issue/PR change(s) since the previous snapshot.")
+    else:
+        lines.append(f"Watch scan: {'on' if watch['watched'] else 'not on'} the global "
+                     "watchlist; no issue/PR snapshot yet. A watch scan measures "
+                     "issues/PRs only, not commits or live deploys.")
+    if gh and (repo or "").lower() == "crypjohub/spriteops" and live["latest"]:
+        pushed = _parse_dt(gh.get("pushed_at")) or _parse_dt(
+            (gh.get("latest_commit") or {}).get("date"))
+        if pushed and live["latest"] > pushed:
+            lines.append(
+                "Conclusion: GitHub is unsynced with the live app — live changed "
+                f"{_fmt_wat(live['latest'].isoformat())}, after the latest GitHub push "
+                f"{_fmt_wat(pushed.isoformat())}. Public repo sync is pending; "
+                "“zero changes” would be wrong.")
+        elif pushed:
+            lines.append("Conclusion: no unsynced-live signal — latest GitHub push is "
+                         "at or after the latest recorded live change.")
+    return "\n".join(lines)
+
+def _is_repo_report_query(q, named_repo=None):
+    if re.search(r"\b(draft|write|make|create|prepare)\b.*\b(submission|post|thread)\b", q):
+        return False
+    if not named_repo:
+        return False
+    if re.match(r"^(scan|check)\b", q) and not re.search(
+            r"\b(report|changes?|commits?|today|yesterday|week)\b", q):
+        return False  # bare scan is the watch-cycle mutation, gated as before
+    return bool(re.search(
+        r"\b(report|what changed|changes?|commits?|pushed|pushes|pull requests?|prs?|"
+        r"issues?|status|scan|check|digest|activity|updated|latest|today|yesterday|"
+        r"this week|last week|github|live|synced|sync)\b", q))
+
+def activity_report(q="", now=None):
+    start, end, label = _report_period(q, now)
+    c = db()
+    def count(table, where="", args=()):
+        return c.execute(f"SELECT COUNT(*) FROM {table} WHERE ts>=? AND ts<? {where}",
+                         (start.timestamp(), end.timestamp(), *args)).fetchone()[0]
+    counts = {t: count(t) for t in ("runs", "snapshots", "artifacts", "events", "activity")}
+    latest = c.execute("SELECT ts,kind,detail FROM activity WHERE ts>=? AND ts<? "
+                       "ORDER BY id DESC LIMIT 5",
+                       (start.timestamp(), end.timestamp())).fetchall()
+    c.close()
+    live = _live_evidence("CrypJoHub/spriteops", start, end)
+    lines = [f"SpriteOps activity for {label} (Africa/Lagos): "
+             f"{counts['runs']} run(s), {counts['snapshots']} snapshot(s), "
+             f"{counts['artifacts']} artifact(s), {counts['events']} event(s), "
+             f"{counts['activity']} activity record(s) on the Sprite disk."]
+    if live["entries"]:
+        lines.append("Live app changes: " + "; ".join(e["label"] for e in live["entries"]) + ".")
+    if latest:
+        lines.append("Latest activity: " + "; ".join(
+            f"{r['kind']}: {r['detail'][:80]}" for r in latest) + ".")
+    lines.append("This is Sprite activity, not GitHub commits; ask for a repo "
+                 "report for GitHub/live/watch sources separately.")
+    return "\n".join(lines)
+
+# --- deterministic drafts: write requests must finish with the draft ---
+def _submission_draft(st, style="", shorter=False):
+    hs = st.get("hackathons") or []
+    h = hs[0] if hs else {}
+    repo = h.get("repo") or "CrypJoHub/spriteops"
+    deadline = h.get("deadline") or "2 January 2027, 09:00 WAT"
+    demo = h.get("demo_url") or "https://spriteops-cal6v.sprites.app"
+    if shorter or "short" in style or "concise" in style:
+        return ("SpriteOps — a persistent personal agent on a Fly Sprite. "
+                "She sleeps to zero, wakes on trigger, watches your GitHub "
+                "repos and connectors, diffs what changed, drafts digests "
+                "and build-in-public posts, builds and deploys inside "
+                "prepaid caps, and remembers each workspace's preferences. "
+                f"Live: {demo} · Code: github.com/{repo} · "
+                "Built for Fly.io Hack-mas with WorkOS sign-in, per-user "
+                "workspaces, roles and approvals.")
+    return f"""Title: SpriteOps — The Autonomous DevOps & Build Agent on Fly Sprites
+
+Description: SpriteOps is a persistent personal agent living on a Fly.io Sprite. She sleeps to zero and wakes on HTTP, voice, or a repo trigger, then does real work: she watches GitHub repos through Fly connectors, diffs issues and pull requests against snapshots on her persistent disk, writes digests and build-in-public drafts, runs isolated repros, and builds and deploys sites and services inside prepaid Agent Plan caps — never spending or paying without the owner's approval.
+
+What makes her different: state lives on the Sprite disk, so she remembers watchlists, runs, artifacts, hackathon checklists, and each workspace's preferences and corrections across sleeps. WorkOS sign-in gives every user their own workspace with roles, invites and approvals; anonymous visitors get a read-only demo, members act inside their workspace, and global controls stay owner-only. Talk to her hands-free, watch Live Agent Logs, or toggle Sweater Mode.
+
+Links: Live {demo} · Code github.com/{repo}
+Deadline: {deadline}
+
+Demo script (60-90s): 1) Wake her and ask what changed. 2) Ask for a submission draft — she writes and saves it. 3) Ask her to build a website — plan, caps, deploy, live URL. 4) Sign in with WorkOS — own workspace, roles, memory. 5) Sleep — idle cost zero.
+
+Post draft: I built SpriteOps for Fly.io Hack-mas: a personal agent on a Fly Sprite that sleeps to zero, wakes to watch my repos, drafts my updates, builds inside prepaid caps, and remembers what I teach her. Live: {demo} #Hackmas @flydotio
+
+Status: DRAFT only — not posted, not submitted. Your approval needed before either."""
+
+def _write_fallback(q_raw):
+    topic = re.sub(r"^\s*(please\s+)?(make|write|draft|create|compose)\s+(me\s+)?(a\s+|an\s+|the\s+)?",
+                   "", q_raw, flags=re.I).strip(" .") or "your request"
+    return (f"Draft — {topic}:\n\nOpening: state the point in one line. "
+            "Body: the key facts, in order, no filler. Close: the exact "
+            "next step or ask.\n\n(My free brain is rate-limited right "
+            "now, so this is a starter draft, not the polished version. "
+            "Tell me the audience and tone, or ask again in a minute, and "
+            "I will rewrite it properly. Nothing was posted or sent.)")
+
+
+def ask(question, user=None, history=None, confidence=None, actor_role=None, identity=None):
     """Relevant answers + hands-free actions for the whole site.
 
     Returns answer + actions[] the client executes (navigate, toggles,
@@ -427,15 +880,28 @@ def ask(question, user=None, history=None, confidence=None):
     add, repro, disconnect, checklist) run here. Unknown/low-confidence
     input clarifies instead of dumping irrelevant state.
     """
-    q_raw = (question or "").strip()
+    q_raw = question.strip() if isinstance(question, str) else ""
+    if not isinstance(history, list): history = []
+    if not isinstance(confidence, (int, float)) or isinstance(confidence, bool):
+        confidence = None
     q = _norm_q(q_raw)
+    # Route lock-down: server always passes actor_role. None is the
+    # trusted internal/test caller (owner-equivalent); anonymous/member
+    # chat is read-only for global state and never uses owner connector.
+    can_global = actor_role is None or actor_role == "owner"
+    from . import memory as _memory
+    scope = (identity or {}).get("scope") if isinstance(identity, dict) else None
+    if actor_role == "anonymous":
+        scope = None  # anonymous: session-only, no personal persistence
+    learned = _memory.extract(scope, q_raw) if scope else None
+    own_github = bool(user and user.get("token"))
     # multi-step: "do X then Y then Z" runs each step in order, verifies, reports once
     parts = [x.strip(" .,") for x in re.split(r"\bthen\b|;|\bafter that\b", q_raw, flags=re.I)]
     parts = [x for x in parts if len(x) > 2]
     if len(parts) > 1 and not _is_hackathon_repo_request(q):
         results, hist = [], list(history or [])
         for part in parts:
-            r = ask(part, user=user, history=hist, confidence=confidence)
+            r = ask(part, user=user, history=hist, confidence=confidence, actor_role=actor_role, identity=identity)
             results.append(r)
             hist.append({"role": "user", "text": part})
             hist.append({"role": "assistant", "text": r["answer"]})
@@ -454,6 +920,8 @@ def ask(question, user=None, history=None, confidence=None):
     st = state(); ph = phase()
     history = [h for h in (history or []) if isinstance(h, dict)][-10:]
     ctx = " ".join(str(h.get("text", "")) for h in history).lower()
+    uctx = " ".join(str(h.get("text", "")) for h in history
+                    if h.get("role") == "user").lower()
     woke = ph["name"] == "sleeping"
     default_repo = (st["watchlist"][0]["repo"] if st["watchlist"] else
                     (st["snapshots"][0]["repo"] if st["snapshots"] else "CrypJoHub/aegis-stream"))
@@ -480,6 +948,20 @@ def ask(question, user=None, history=None, confidence=None):
                 "mode": st["mode"], "repo": repo}
     def nav(view):
         return {"type": "navigate", "view": view}
+    def nav_if(view):
+        # Info answers stay in chat (Ask input lives on overview);
+        # navigate only when the user explicitly asked to open/show.
+        return [nav(view)] if re.search(r"\b(open|show|go to|take me|pull up)\b", q) else []
+    def denied(what):
+        if actor_role == "anonymous":
+            msg = (f"{what} is owner-only. You're browsing read-only: "
+                   "sign in with WorkOS for your own workspace, or connect "
+                   "the owner GitHub account for global actions.")
+        else:
+            msg = (f"{what} is owner-only for the global demo. Use your "
+                   "own workspace on Connectors for your watchlist and "
+                   "approvals; global actions need the owner GitHub account.")
+        return done(msg, act="denied")
 
     if not q:
         return done("Say that again? I didn't catch anything.", act="clarify")
@@ -487,10 +969,10 @@ def ask(question, user=None, history=None, confidence=None):
     if re.fullmatch(r"(yes|yeah|yep|do it|go ahead|please do|ok|okay|again|run it again)[.! ]*", q):
         if ask_ctx.get("last_intent") == "hackathon_sweep" and ask_ctx.get("last_repos"):
             q = "add them to watch"
-        elif "scan" in ctx or "check" in ctx: q = "run a scan"
-        elif "digest" in ctx: q = "regenerate digest"
-        elif "sweater" in ctx: q = "turn sweater on"
-        elif "sleep" in ctx: q = "sleep now"
+        elif "scan" in uctx or "check" in uctx: q = "run a scan"
+        elif "digest" in uctx: q = "regenerate digest"
+        elif "sweater" in uctx: q = "turn sweater on"
+        elif "sleep" in uctx: q = "sleep now"
         else:
             return done("Yes to what? Tell me the action, like scan, open the digest, or sleep now.", act="clarify")
     if ambiguous and re.search(r"\b(pull up|open|show|scan|check|watch|add|status|report)\b", q):
@@ -504,6 +986,8 @@ def ask(question, user=None, history=None, confidence=None):
     # 1) sleep / stop: immediate, no spoken lecture
     if re.search(r"\b(sleep now|go to sleep|go sleep|sleep|rest now|shut up|be quiet|quiet now|stop talking)\b", q) \
             and not re.search(r"\b(why|how|when|what|sleep to zero|sleep mode mean)\b", q):
+        if not can_global:
+            return denied("Sleeping the Sprite")
         return done("Sleeping now.", sleep=True)
     if re.search(r"\bstop listening\b|\b(always listening|background listening|listening)\b.*\boff\b|\bturn off\b.*\blistening\b", q):
         return done("Background listening off. I won't hear you until you turn it back on or tap Talk.",
@@ -530,6 +1014,8 @@ def ask(question, user=None, history=None, confidence=None):
     # "add them to watch" resolves from the last sweep/list context
     if re.search(r"\b(add|watch|track)\b.*\b(them|those|these)\b", q) \
             and not _is_hackathon_repo_request(q):
+        if not can_global:
+            return denied("Adding to the global watchlist")
         targets = ask_ctx.get("last_repos") or []
         if not targets:
             return done("Which repos? Ask me to look through your GitHub repos first, "
@@ -546,12 +1032,144 @@ def ask(question, user=None, history=None, confidence=None):
                     f"Verified on your watchlist: {len(targets)} repo(s)"
                     + ("." if ok else ", but verification failed for some.")
                     + " Opening Watchlist.", [nav("watchlist")], act="add_context_repos")
+    # --- write/draft requests: finish now with the draft, never hang ---
+    _mem_style = ""
+    if scope:
+        for _r in _memory.recall(scope, 20):
+            if _r["key"] == "draft.style":
+                _mem_style = _r["value"].lower()
+    _last_draft = ""
+    for _h in reversed(history):
+        if _h.get("role") == "assistant" and len(str(_h.get("text", ""))) > 120:
+            _last_draft = str(_h["text"]); break
+    if re.search(r"\b(what do you remember|what have you learned|your memory)\b", q):
+        if not scope:
+            return done("Sign in with WorkOS and I will remember your preferences "
+                        "in your own workspace. Anonymous chats are not stored.")
+        rows = _memory.recall(scope, 20)
+        return done("I remember: " + ("; ".join(r["value"] for r in rows)
+                    if rows else "nothing yet. Tell me a preference or correct "
+                    "me and I will keep it in your workspace."))
+    _fm = re.search(r"\bforget\s+(.+)", q_raw, re.I)
+    if _fm and scope:
+        n = _memory.forget(scope, _fm.group(1).strip(" ."))
+        return done(f"Forgotten ({n} item(s) removed from your workspace memory)."
+                    if n else "I had nothing matching that in your workspace memory.")
+    if re.search(r"\b(what'?s left|what is left|left before|remaining|still (need|to do))\b", q) \
+            and re.search(r"\b(submission|submit|hack-?mas|hackathon|deadline)\b", q):
+        hs = st.get("hackathons") or []
+        left = []
+        if hs:
+            left = [x["label"] for x in hs[0]["checklist"] if not x["done"]]
+        base = ["record the 60-90s demo", "public post tagging @flydotio (your approval first)",
+                "submit before 2 Jan 2027, 09:00 WAT"]
+        items = left or base
+        return done("Before submission: " + "; ".join(items) +
+                    ". The draft is ready to write on request; nothing gets "
+                    "posted or submitted without your approval.")
+    _shorter = bool(re.search(r"\b(shorter|more concise|condense|trim it)\b", q))
+    _is_sub_draft = bool(re.search(
+        r"\b(draft|write|make|create|prepare)\b", q) and re.search(
+        r"\b(submission|hack-?mas|hackathon entry)\b", q)) or \
+        (_shorter and _last_draft and "spriteops" in _last_draft.lower())
+    if _is_sub_draft:
+        set_phase("writing", "Writing submission draft")
+        text = _submission_draft(st, _mem_style, shorter=_shorter)
+        saved = ""
+        if can_global:
+            save_artifact("submission-draft", "SpriteOps submission draft",
+                          text, log=True)
+            saved = " Saved to Artifacts."
+        elif scope:
+            _memory.remember(scope, "draft.latest", text[:500], "draft")
+            saved = " Saved in your workspace memory."
+        if scope:
+            _memory.remember(scope, "task.submission-draft",
+                             "Submission draft requests: write it immediately "
+                             "and show/save it; never wait on the brain.",
+                             "lesson")
+        set_phase("done", "Submission draft ready")
+        note = " Remembered: short drafts." if learned else ""
+        return done(text + "\n\nDone." + saved + note,
+                    act="submission_draft", preserve_phase=True)
+    if not scope and re.search(r"\b(remember|i prefer|from now on)\b", q):
+        return done("I can remember that in your own workspace once you sign "
+                    "in with WorkOS. Anonymous chats are not stored, so "
+                    "nothing was saved.")
+    if learned and not _is_sub_draft and not re.search(r"\b(build|scan|open|show)\b", q):
+        return done("Remembered for your workspace: " + learned["value"] +
+                    " I will apply it from now on; say forget it to remove.")
+    if re.fullmatch(r"(do it|that thing|fix it|handle it|go ahead)[.! ]*", q):
+        return done("Do what exactly? Name the task, repo, or page and I will "
+                    "do it now — I will not guess and claim it is done.")
+
+    # Repo reports: fresh GitHub + live app + watch scan, source-labelled.
+    # Must run before generic GitHub-activity/connector/scan intents, which
+    # used to answer "zero changes" from the issue/PR snapshot alone.
+    if not named_repo and re.search(
+            r"\b(report|what changed|changes?|commits?|yesterday|today|this week|"
+            r"last week|github|live|synced|sync)\b", q):
+        hist_text = " ".join(str(h.get("text", "")) for h in history)
+        hm = re.search(r"([\w.-]+/[\w.-]+)", hist_text)
+        if hm:
+            named_repo = hm.group(1).strip(".,!?")
+        elif "spriteops" in hist_text.lower() or re.search(
+                r"\b(what changed|changes? today|activity today|what did you do)\b", q):
+            named_repo = "CrypJoHub/spriteops"
+        elif ask_ctx.get("last_repo") and re.search(
+                r"^(and\s+)?(yesterday|today|this week|last week|again)\b|\b(sync|synced|live app)\b", q):
+            named_repo = ask_ctx["last_repo"]
+        if named_repo:
+            repo = named_repo
+    if re.search(r"\b(what did you do|your activity|activity report|what happened)\b", q) \
+            and not named_repo:
+        return done(activity_report(q), act="activity_report")
+    if _is_repo_report_query(q, named_repo):
+        target = named_repo
+        scan_note = ""
+        # Owner "report on/scan/status report" still runs the real watch
+        # cycle and saves a digest; read-only users get the fresh report
+        # without a global mutation or a denial.
+        if can_global and re.search(
+                r"\b(scan|status report|report on|regenerate|refresh)\b", q) \
+                and not re.search(r"\b(commits?|how many|what changed)\b", q):
+            try:
+                r = watch(target, "voice")
+                n = sum(len(v) for v in r["diff"].values())
+                scan_note = (f"\nWatch scan just ran via {r['mode']}: {n} issue/PR "
+                             "change(s) since the previous snapshot; digest saved "
+                             "as an artifact.")
+            except Exception as e:
+                scan_note = f"\nWatch scan failed: {e}. The GitHub/live sources above are still fresh."
+        set_phase("searching", f"Reporting on {target} from GitHub, live app and watch scan")
+        try:
+            answer = repo_report(target, q, user, can_global) + scan_note
+            set_phase("done", f"Repo report ready: {target}")
+        except Exception as e:
+            set_phase("error", f"Repo report failed: {str(e)[:100]}")
+            answer = (f"I couldn't build a truthful report on {target}: {e}. "
+                      "I won't call that zero changes.")
+        if can_global:
+            _save_context({"last_repo": target, "last_intent": "repo_report"})
+            log_event("repo-report", answer[:300], target)
+        return done(answer, nav_if("watchlist"), act="repo_report",
+                    preserve_phase=True)
+
     # hackathon repo sweep: look through repos, sort hackathon-linked, add to watch.
     # Must run before generic watchlist/hackathon/status intents, which used to
     # swallow this request and repeat the default watched repo.
     if _is_hackathon_repo_request(q):
-        want_add = bool(re.search(r"\b(add|watch|watchlist|track|monitor)\b", q)) \
+        # Bare "watchlist" is a noun ("show ... in my watchlist"), not an
+        # add command; only verbs add.
+        if not can_global and not own_github:
+            return done("Connect your own GitHub on Connectors and I'll sweep "
+                        "your repos. I won't use the owner's connector for "
+                        "another user.", [nav("connectors")], act="denied")
+        want_add = bool(re.search(r"\b(add|watch|track|monitor)\b"
+                                  r"|\b(put|save)\b.*\bwatchlist\b", q)) \
             and not re.search(r"\b(which|what).*\b(watching|watchlist)\b", q)
+        if want_add and not can_global:
+            return denied("Adding hackathon repos to the global watchlist")
         set_phase("searching", "Checking your GitHub repos for hackathon projects")
         try:
             sweep = find_hackathon_repos(user, st)
@@ -584,8 +1202,9 @@ def ask(question, user=None, history=None, confidence=None):
         if want_add:
             body += ["", f"Added to watchlist: {', '.join(added) or 'none new'}",
                      f"Already watching: {', '.join(was_watching) or 'none'}"]
-        save_artifact("hackathon-sweep", "hackathon repos", "\n".join(body), log=True)
-        log_event("hackathon-sweep",
+        if can_global:
+            save_artifact("hackathon-sweep", "hackathon repos", "\n".join(body), log=True)
+            log_event("hackathon-sweep",
                   f"Checked {sweep['checked']} repos, {len(ranked)} hackathon-linked"
                   + (f", added {len(added)} to watchlist" if want_add else ""))
         total_watch = len(state()["watchlist"]) if want_add else len(already)  # verified re-read
@@ -611,16 +1230,20 @@ def ask(question, user=None, history=None, confidence=None):
             answer += (f" {len(possible)} more had only a weak signal "
                        f"({', '.join(r['full_name'] for r in possible[:3])}), left off.")
         set_phase("done", f"Hackathon sweep: {len(ranked)} linked of {sweep['checked']} checked")
-        _save_context({"last_repos": [r["full_name"] for r in ranked],
+        if can_global: _save_context({"last_repos": [r["full_name"] for r in ranked],
                        "last_repo": ranked[0]["full_name"] if ranked else None,
                        "last_intent": "hackathon_sweep"})
         return done(answer, [nav("watchlist")], act="hackathon_sweep", preserve_phase=True)
     # GitHub activity analytics: active days / streak / commits / PRs / issues
     if _is_github_activity_query(q):
+        if not can_global and not own_github:
+            return done("Connect your own GitHub on Connectors for your "
+                        "activity report. I won't report the owner's account "
+                        "to another user.", [nav("connectors")], act="denied")
         set_phase("searching", "Checking your GitHub activity")
         try:
             rep = github_activity(q, user)
-            log_event("github-activity", rep[:300])
+            if can_global: log_event("github-activity", rep[:300])
             set_phase("done", "GitHub activity report ready")
             return done(rep, act="github_activity", preserve_phase=True)
         except Exception as e:
@@ -630,10 +1253,14 @@ def ask(question, user=None, history=None, confidence=None):
                         [nav("connectors")], preserve_phase=True)
     # connector account status report (any connected connector)
     if _is_github_profile_query(q):
+        if not can_global and not own_github:
+            return done("Connect your own GitHub on Connectors for your "
+                        "profile report. I won't report the owner's account "
+                        "to another user.", [nav("connectors")], act="denied")
         set_phase("searching", "Checking your GitHub profile")
         try:
             rep = github_profile(q, user)
-            log_event("github-profile", rep[:300])
+            if can_global: log_event("github-profile", rep[:300])
             set_phase("done", "GitHub profile report ready")
             return done(rep, act="github_profile", preserve_phase=True)
         except Exception as e:
@@ -643,15 +1270,20 @@ def ask(question, user=None, history=None, confidence=None):
                         [nav("connectors")], preserve_phase=True)
     conn_q = _connector_status_query(q)
     if conn_q:
+        if not can_global and not (conn_q == "github" and own_github):
+            return done("Connector account status is owner-only, except your "
+                        "own connected GitHub. Connect GitHub on Connectors "
+                        "for your report.", [nav("connectors")], act="denied")
         set_phase("searching", f"Checking {conn_q} connector status")
         try:
             rep = connector_status(conn_q, user, st)
         except Exception as e:
             rep = {"answer": f"I couldn't check that connector: {e}. Opening Connectors.",
                    "errors": [str(e)]}
-        save_artifact("connector-status", str(conn_q), rep["answer"], log=True)
-        log_event("connector-status", rep["answer"][:300])
-        _save_context({"last_connector": conn_q, "last_intent": "connector_status"})
+        if can_global:
+            save_artifact("connector-status", str(conn_q), rep["answer"], log=True)
+            log_event("connector-status", rep["answer"][:300])
+            _save_context({"last_connector": conn_q, "last_intent": "connector_status"})
         set_phase("error" if rep.get("errors") else "done",
                   f"Connector status: {conn_q}" + (" with errors" if rep.get("errors") else " ok"))
         actions = [nav("connectors")]
@@ -666,6 +1298,8 @@ def ask(question, user=None, history=None, confidence=None):
         blocked = [d for d in fs["dispatches"] if d["status"].startswith("blocked")]
         conn = [d["label"] for d in fs["destinations"] if d["connected"]]
         if re.search(r"\b(run|start|trigger)\b.*\bflow\b|\bflow\b.*\b(run|now)\b", q):
+            if not can_global:
+                return denied("Running the global connector flow")
             return done(f"Running the flow for {repo} now: wake, scan, repro, draft, then "
                         "dispatches wait for your approval. Nothing sends without you.",
                         [{"type": "flow_run", "repo": repo}, nav("connectors")])
@@ -707,6 +1341,8 @@ def ask(question, user=None, history=None, confidence=None):
     # hackathon checklist by voice
     m = re.search(r"\bmark\b (.+?) \b(done|complete|finished|undone|not done)\b", q)
     if m:
+        if not can_global:
+            return denied("Editing the global hackathon checklist")
         hs = st.get("hackathons") or []
         if not hs:
             return done("No hackathon linked yet. Opening page 7 so we can link the repo first.",
@@ -733,6 +1369,8 @@ def ask(question, user=None, history=None, confidence=None):
     want_scan = bool(re.search(r"\b(scan|check|run|status report|report on)\b", q)) \
         and not re.search(r"\b(what|when|how|why|last|did)\b", q)
     if re.search(r"\b(add|watch)\b", q) and named_repo and not re.search(r"\b(what|which|list)\b", q):
+        if not can_global:
+            return denied("Adding to the global watchlist")
         try:
             add_watch(named_repo)
         except Exception as e:
@@ -741,7 +1379,7 @@ def ask(question, user=None, history=None, confidence=None):
             try:
                 r = watch(named_repo, "voice")
                 n = sum(len(v) for v in r["diff"].values())
-                return done(f"Added {named_repo} and checked it via {r['mode']}: {n} change(s), digest saved. Opening Watchlist.",
+                return done(f"Added {named_repo} and checked its issues/PRs via {r['mode']}: {n} issue/PR change(s), digest saved. Opening Watchlist.",
                             [nav("watchlist"), {"type": "select_repo", "repo": named_repo}], preserve_phase=True)
             except Exception as e:
                 return done(f"Added {named_repo} to your watchlist, but the first check failed: {e}",
@@ -750,6 +1388,8 @@ def ask(question, user=None, history=None, confidence=None):
                     [nav("watchlist"), {"type": "select_repo", "repo": named_repo}])
     # scan / status report / regenerate (fresh, real)
     if want_scan or re.search(r"\b(regenerate|refresh)\b.*\bdigest\b|\bmanual wake\b|\bwake up and\b", q):
+        if not can_global:
+            return denied("Scanning into the global digest")
         target = named_repo or repo
         actions = []
         if re.search(r"\bpull up\b|\bopen\b|\bshow\b", q):
@@ -763,14 +1403,16 @@ def ask(question, user=None, history=None, confidence=None):
             open_line = lines[2] if len(lines) > 2 else ""
             changed = [f"{i['kind']} #{i['number']} {i['title']}"
                        for k in ("new", "changed", "closed") for i in r["diff"][k][:3]]
-            extra = (" Changed: " + "; ".join(changed) + ".") if changed else " Nothing new since last wake."
-            return done(f"Status report on {target}: checked via {r['mode']}, {n} change(s). {open_line}.{extra} Digest saved as an artifact.",
+            extra = (" Changed: " + "; ".join(changed) + ".") if changed else " No new issue/PR changes since last wake."
+            return done(f"Status report on {target}: checked issues/PRs via {r['mode']}, {n} issue/PR change(s). {open_line}.{extra} Digest saved as an artifact. This scan does not measure commits or live deploys.",
                         actions, preserve_phase=True)
         except Exception as e:
             return done(f"I tried to check {target}, but it failed: {e}. Connect GitHub on the Connectors page if that's the blocker.",
                         actions or [nav("connectors")], preserve_phase=True)
     # repro
     if re.search(r"\brepro\b|reproduce|smoke test", q) and re.search(r"\b(run|do|start)\b", q):
+        if not can_global:
+            return denied("Running repro scripts")
         r = run_repro("voice-smoke", "print('spriteops repro ok')")
         return done(f"Repro ran in the isolated sandbox, exit {r['exit']}, output saved as an artifact. Opening Runs.",
                     [nav("runs")], preserve_phase=True)
@@ -780,9 +1422,11 @@ def ask(question, user=None, history=None, confidence=None):
         if snap:
             open_m = re.search(r"Open: (\d+)", snap["digest"])
             last = snap["digest"].splitlines()[-1] if snap["digest"] else ""
-            info = f"Last snapshot {time.strftime('%d %b %H:%M', time.localtime(snap['ts']))}, {open_m.group(1) if open_m else '?'} open. {last}"
+            info = (f"Last issue/PR snapshot {_fmt_wat(snap['ts'])}, "
+                    f"{open_m.group(1) if open_m else '?'} open. {last} "
+                    "Ask for a repo report for GitHub commits and live changes too.")
         else:
-            info = "No snapshot yet. Say scan and I'll check it fresh."
+            info = "No issue/PR snapshot yet. Say scan and I'll check it fresh, or ask for a repo report."
         return done(f"Pulling up {named_repo} on your Watchlist. {info}",
                     [nav("watchlist"), {"type": "select_repo", "repo": named_repo}])
     # navigation to any page
@@ -803,41 +1447,42 @@ def ask(question, user=None, history=None, confidence=None):
         try:
             repos = list_repos(user["token"] if user else None)
             names = ", ".join(r["full_name"] for r in repos[:8])
-            return done(f"You have {len(repos)} repos. Most recent: {names}. Opening Watchlist, tell me which to pull up.",
-                        [nav("watchlist")])
+            return done(f"You have {len(repos)} repos. Most recent: {names}. Tell me which to pull up.",
+                        nav_if("watchlist"))
         except Exception as e:
             return done(f"I couldn't load your repos: {e}")
-    if re.search(r"\bconnectors?\b", q) or re.search(r"\bgithub\b.*\b(connected|status)\b", q):
+    if (re.search(r"\bconnectors?\b", q) or re.search(r"\bgithub\b.*\b(connected|status)\b", q)) \
+            and not _is_concept_question(q):
         cat = connectors_catalog()
         conn = ", ".join(c["name"] or c["provider"] for c in cat["connected"]) or "none yet"
         me = f" You're connected as {user['login']}." if user else " You can connect your own GitHub there."
         return done(f"{len(cat['connectors'])} connectors in the catalog. Connected for this Sprite: {conn}, mode {st['mode']}, credential held by the Fly gateway, never on my disk." + me,
-                    [nav("connectors")])
-    if re.search(r"\b(status|what are you doing|are you awake|your state)\b", q):
+                    nav_if("connectors"))
+    if re.search(r"\b(what are you doing|are you awake|your state|your status)\b", q) \
+            or re.fullmatch(r"(status|status please)[.! ]*", q) \
+            or ("status" in q and not named_repo
+                and re.search(r"\b(you|your|spriteops|sprite)\b", q)):
         last = f" Last run: {run['summary']}." if run else " No runs yet."
         return done(f"I'm awake ({ph['name']}). Watching {repo} via {st['mode']}." + last)
     if re.search(r"\b(what changed|changes|diff|open issues|open prs|pull requests)\b", q):
-        snap = _snapshot_for(repo)
-        if not snap:
-            return done(f"No snapshot for {repo} yet. Say scan and I'll check it fresh.")
-        return done(f"{repo}: " + (snap["digest"].splitlines()[2] if len(snap["digest"].splitlines()) > 2 else "")
-                    + " " + (snap["digest"].splitlines()[-1] if snap["digest"] else ""))
+        return done(repo_report(repo, q, user, can_global), act="repo_report")
     if re.search(r"\b(artifacts?|saved files?)\b", q):
         return done(f"{st['totals']['artifacts']} artifact(s) on disk. Latest: "
-                    f"{st['artifacts'][0]['title'] if st['artifacts'] else 'none yet'}. Opening Artifacts.",
-                    [nav("artifacts")])
-    if re.search(r"\b(digest|draft thread)\b", q):
+                    f"{st['artifacts'][0]['title'] if st['artifacts'] else 'none yet'}.",
+                    nav_if("artifacts"))
+    if re.search(r"\b(digest|draft thread)\b", q) and not _is_concept_question(q):
         return done("Opening the Digest page with the latest digest and draft thread.", [nav("digest")])
-    if re.search(r"\b(cost|usage|spend|idle|bill|price)\b", q):
+    if re.search(r"\bidle\b", q) or (re.search(r"\b(cost|usage|spend|bill|price)\b", q)
+            and re.search(r"\b(you|your|sprite|spriteops|fly|this|running)\b", q)):
         return done("Idle cost is zero while I sleep to zero. Live usage and the spend cap live in the Fly dashboard, I can't read them from inside the Sprite.")
     if re.search(r"\b(watchlist|watching|which repo)\b", q):
         wl = ", ".join(w["repo"] for w in st["watchlist"]) or repo
-        return done(f"I'm watching {wl}. Opening Watchlist.", [nav("watchlist")])
+        return done(f"I'm watching {wl}.", nav_if("watchlist"))
     if re.search(r"\b(last run|run history|when did you)\b", q):
         if not run:
             return done("No runs yet. Tell me to run a scan and I'll do the first one now.")
         return done(f"Last run {time.strftime('%d %b %H:%M', time.localtime(run['ts']))}: {run['summary']}. "
-                    f"{st['totals']['runs']} run(s) recorded. Opening Runs.", [nav("runs")])
+                    f"{st['totals']['runs']} run(s) recorded.", nav_if("runs"))
     if re.search(r"\b(help|what can you do|commands|options)\b", q):
         return done("I can run the whole site hands-free. Say: pull up a repo, status report on it, scan it, "
                     "add it to the watchlist, open any page, regenerate or copy the digest, run a repro, "
@@ -860,7 +1505,8 @@ def ask(question, user=None, history=None, confidence=None):
     if re.search(r"\b(who are you|your name)\b", q):
         return done("I'm SpriteOps, your persistent repo watcher on Fly Sprites. I sleep to zero, wake on "
                     "trigger, diff your repos, and save digests to disk. Porcelain outside, serious underneath.")
-    if re.search(r"\b(hack-?mas|hackathon|deadline|prize|submit|checklist)\b", q):
+    if re.search(r"\b(hack-?mas|hackathon|deadline|prize|submit|checklist)\b", q) \
+            and not _is_concept_question(q):
         hs = st.get("hackathons") or []
         if hs:
             h = hs[0]; left = [x["label"] for x in h["checklist"] if not x["done"]]
@@ -872,10 +1518,12 @@ def ask(question, user=None, history=None, confidence=None):
         return done("No hackathon linked yet. Opening page 7: link the watched repo to its hackathon, "
                     "deadline, demo and post links, and I'll track countdown and checklist. "
                     "Hack-mas itself: submit before 2 January, 09:00 WAT.", [nav("settings")])
-    if re.search(r"\b(oauth|token|password|secret|credential|security|privacy)\b", q):
+    if re.search(r"\b(oauth|token|password|secret|credential|security|privacy)\b", q) \
+            and not _is_concept_question(q):
         return done("Your GitHub token is encrypted on disk with a server secret, tied to your session only, "
                     "30-day cap, Disconnect deletes it. The owner's connector credential never touches the Sprite.")
-    if re.search(r"\b(what time|what date|today|what day)\b", q):
+    if re.search(r"\b(what time|what date|today|what day)\b", q) \
+            and not re.search(r"\bin\s+(?!here\b)[a-z]", q):
         return done("It's " + time.strftime("%A %d %B %Y, %H:%M", time.localtime()) + " where my clock sits.")
     if "thank" in q:
         return done("Anytime.")
@@ -890,13 +1538,16 @@ def ask(question, user=None, history=None, confidence=None):
             return done(f"{expr} = {val:g}" if isinstance(val, (int, float)) else f"{expr} = {val}")
         except Exception:
             pass
-    # autonomous build/deploy request
+    # autonomous build/deploy request (commands only: "how do I build a
+    # website?" is a general question for the brain, not a build order)
     if re.search(r"\b(build|make|create|deploy|ship)\b", q) and re.search(
-            r"\b(app|site|website|api|service|sprite|machine|database|postgres|tool|page|bot|agent)\b", q):
+            r"\b(app|site|website|api|service|sprite|machine|database|postgres|tool|page|bot|agent)\b", q) \
+            and not re.match(r"(how|what|why|when|where|explain|tell me how)\b", q):
         try:
             set_phase("searching", "Planning build inside prepaid caps")
-            planned = plan_build(q_raw, user); plan = planned["plan"]
+            planned = plan_build(q_raw, user, actor_role=actor_role); plan = planned["plan"]
             if plan["blocked"]:
+                set_phase("done", f"Build plan ready, blocked: {plan['name']}")
                 ans = (f"Plan ready for {plan['name']} ({plan['target']}"
                        + (", Postgres" if plan["database"] else "")
                        + f"), est ${plan['est_cost_usd']:.2f}, auto-stop {plan['ttl_hours']}h. "
@@ -906,16 +1557,29 @@ def ask(question, user=None, history=None, confidence=None):
                           + " — I never pay or add a card myself."
                           if planned.get("payment_approval") else ""))
                 return done(ans, [nav("settings")], act="build_blocked", preserve_phase=True)
-            built = execute_build(q_raw, {}, user)
+            if not can_global:
+                set_phase("done", f"Build plan ready: {plan['name']}")
+                return done(
+                    f"Plan ready for {plan['name']} ({plan['target']}), est "
+                    f"${plan['est_cost_usd']:.2f}, auto-stop {plan['ttl_hours']}h. "
+                    "Executing builds on the shared Sprite is owner-only, so "
+                    "nothing was built or deployed. Sign-in members can plan; "
+                    "the owner executes inside caps.",
+                    [nav("settings")], act="build_plan_only", preserve_phase=True)
+            built = execute_build(q_raw, {}, user, actor_role=actor_role)
+            set_phase("done" if built.get("executed") else "error",
+                      f"Build {built['build']} "
+                      + ("live" if built.get("executed") else "did not deploy"))
             return done(f"Built {built['build']} on my disk, target {built['target']}, "
                         f"est ${built['est_cost_usd']:.2f}, auto-stop in {plan['ttl_hours']}h. "
                         + (f"Open {built['url']}" if built.get("url") else built["note"])
                         + " Activity feed updated.", [nav("runs")], act="build", preserve_phase=True)
         except Exception as e:
+            set_phase("error", f"Build failed: {str(e)[:120]}")
             return done(f"Build planning failed: {e}", act="build_error", preserve_phase=True)
     # general question / anything else: real LLM brain with tools
     try:
-        r = brain_ask(q_raw, user, history)
+        r = brain_ask(q_raw, user, history, actor_role=actor_role, scope=scope)
         return done(r["answer"], r.get("actions") or [], act="brain", preserve_phase=True)
     except Exception as e:
         bs = brain_status()
@@ -925,6 +1589,13 @@ def ask(question, user=None, history=None, confidence=None):
                         "connector (free models only at $0 cap), or add an OpenRouter/Groq/"
                         "Gemini free key, or local Ollama. Meanwhile ask me to scan a repo, "
                         "report on a connector, or build inside caps.", act="brain_unconfigured")
+        if re.search(r"\b(draft|write|compose|essay|email|post|thread|script|pitch|proposal|letter|summary)\b", q):
+            set_phase("done", "Starter draft ready (brain rate-limited)")
+            return done(_write_fallback(q_raw), act="write_fallback",
+                        preserve_phase=True)
+        if "rate-limited" in str(e):
+            return done(f"My {e}. Meanwhile ask me to scan a repo or report on "
+                        "a connector.", act="brain_rate_limited")
         return done(f"My brain hit an error: {e}. Try again, or ask me to scan a repo "
                     "or report on a connector.", act="brain_error")
 
@@ -940,7 +1611,8 @@ def _tool_specs():
       t("github_activity","GitHub activity report for a period",{"query":{"type":"string"}},["query"]),
       t("github_profile","GitHub profile report",{"query":{"type":"string"}},["query"]),
       t("connector_status","Status report for a connector or all",{"connector":{"type":"string"}},["connector"]),
-      t("scan_repo","Scan a repo owner/name for issue/PR changes",{"repo":{"type":"string"}},["repo"]),
+      t("repo_report","Source-labelled repo report: GitHub commits/PRs/issues vs live Sprite app vs watch scan, Africa/Lagos period",{"repo":{"type":"string"},"query":{"type":"string"}},["repo"]),
+      t("scan_repo","Scan a repo owner/name for issue/PR changes only (not commits/deploys)",{"repo":{"type":"string"}},["repo"]),
       t("add_watch","Add repo owner/name to watchlist",{"repo":{"type":"string"}},["repo"]),
       t("run_repro","Run isolated repro script",{"name":{"type":"string"},"script":{"type":"string"}},["script"]),
       t("navigate","Open a page: overview watchlist runs digest artifacts connectors settings",{"view":{"type":"string"}},["view"]),
@@ -950,98 +1622,240 @@ def _tool_specs():
       t("activity_feed","Recent activity feed and builds"),
     ]
 
-def _run_tool(name, args, user=None):
-    log_activity("tool", f"{name} {json.dumps(args)[:200]}", "running")
+def _run_tool(name, args, user=None, actor_role=None, scope=None):
+    if not isinstance(args, dict):
+        args = {}
+    can_global = actor_role is None or actor_role == "owner"
+    if actor_role == "anonymous":
+        scope = None  # anonymous: session-only, no personal persistence
+    own_github = bool(user and user.get("token"))
+    # Brain tools obey the same lock-down as routes: global mutations and
+    # owner-connector account data are owner-only; members may plan.
+    if name in ("scan_repo", "add_watch", "run_repro", "execute_build") \
+            and not can_global:
+        return {"error": "owner-only tool", "denied": True,
+                "note": "Global actions need the owner GitHub account; "
+                        "members use their own workspace."}
+    if name == "plan_build" and actor_role == "anonymous":
+        return {"error": "sign-in required", "denied": True,
+                "note": "Sign in with WorkOS or connect GitHub to plan a build."}
+    if name in ("github_repos", "github_activity", "github_profile") \
+            and not can_global and not own_github:
+        return {"error": "connect your own GitHub", "denied": True}
+    if name == "connector_status" and not can_global and not (
+            str(args.get("connector", "")).lower() == "github" and own_github):
+        return {"error": "connector status is owner-only", "denied": True}
+    if can_global:
+        log_activity("tool", f"{name} {json.dumps(args, default=str)[:200]}", "running")
     try:
         if name=="get_state":
-            st=state(); r={k:st[k] for k in ("mode","phase","watchlist","totals")}
+            st=state(); r={k:st[k] for k in ("mode","phase","watchlist","totals","server_time")}
             r["runs"]=st["runs"][:5]; r["activity"]=st.get("activity",[])[:10]
         elif name=="github_repos":
             r={"repos":[x["full_name"] for x in list_repos(user["token"] if user else None)][:30]}
         elif name=="github_activity": r={"report":github_activity(args.get("query","this month"),user)}
         elif name=="github_profile": r={"report":github_profile(args.get("query","profile"),user)}
         elif name=="connector_status": r=connector_status(args.get("connector","all"),user,state())
+        elif name=="repo_report":
+            r={"report":repo_report(args["repo"],args.get("query","today"),user,can_global)}
         elif name=="scan_repo":
             w=watch(args["repo"],"brain"); r={"repo":args["repo"],"mode":w["mode"],
-              "changes":{k:len(v) for k,v in w["diff"].items()},"digest":w["digest"][:1500]}
+              "issue_pr_changes":{k:len(v) for k,v in w["diff"].items()},
+              "note":"Watch scan measures issues/PRs only, not commits or live deploys.",
+              "digest":w["digest"][:1500]}
         elif name=="add_watch": r={"added":add_watch(args["repo"]),"repo":args["repo"]}
         elif name=="run_repro": r=run_repro(args.get("name","brain-repro"),args["script"])
         elif name=="navigate":
-            v=args.get("view","overview"); r={"opening":v,"actions":[{"type":"navigate","view":v}]}
+            v=args.get("view","overview")
+            if v not in ("overview","watchlist","runs","digest","artifacts","connectors","settings"):
+                r={"error":f"unknown view {v}"}
+            else:
+                r={"opening":v,"actions":[{"type":"navigate","view":v}]}
         elif name=="brain_status": r=brain_status()
-        elif name=="plan_build": r=plan_build(args["request"],user)
-        elif name=="execute_build": r=execute_build(args["request"],args.get("files") or {},user)
+        elif name=="plan_build": r=plan_build(args["request"],user,actor_role=actor_role)
+        elif name=="execute_build": r=execute_build(args["request"],args.get("files") or {},user,actor_role=actor_role)
         elif name=="activity_feed": r=activity_feed(30)
         else: r={"error":f"unknown tool {name}"}
-        log_activity("tool", f"{name} done", "done")
+        if can_global: log_activity("tool", f"{name} done", "done")
         return r
     except Exception as e:
-        log_activity("tool", f"{name} failed: {e}", "error")
+        if can_global: log_activity("tool", f"{name} failed: {e}", "error")
         raise
 
 def _fly_usage():
-    """Best-effort counts/credit; unknown stays None, caps still enforced."""
-    return {"machines":None,"sprites":None,"credit_usd":None}
+    """Real counts where readable; unknown stays None (never zero)."""
+    try:
+        counts = _fly.usage_counts()
+    except Exception:
+        counts = {"sprites": None, "machines": None}
+    credit = None
+    try:
+        if os.environ.get("SPRITEOPS_CREDIT_USD"):
+            credit = float(os.environ["SPRITEOPS_CREDIT_USD"])
+    except ValueError:
+        credit = None
+    volume = 0
+    try:
+        c = db()
+        for r in c.execute("SELECT plan FROM builds WHERE status='running'"):
+            try:
+                volume += json.loads(r[0] or "{}").get("volume_gb", 0) or 0
+            except Exception:
+                pass
+        c.close()
+    except Exception:
+        pass
+    return {"machines": counts.get("machines"),
+            "sprites": counts.get("sprites"),
+            "volume_gb": volume, "credit_usd": credit}
 
-def plan_build(request, user=None):
-    usage={k:(v or 0) for k,v in _fly_usage().items() if k!="credit_usd"}
-    usage["credit_usd"]=_fly_usage()["credit_usd"]
-    plan=_builder.plan_build(request,usage)
-    out={"plan":plan,"caps":activity_feed(1)["caps"]}
+def plan_build(request, user=None, actor_role=None):
+    # Fast path: an existing-Sprite build needs no Fly API call.
+    # Fetching usage counts there made website builds stall for
+    # seconds on the Sprites API; only paid targets pay that cost.
+    probe = _builder.plan_build(request, {"machines": 0, "sprites": 0,
+                                          "volume_gb": 0, "credit_usd": None})
+    if probe["target"] == "existing-sprite" and not probe["database"] \
+            and not probe["volume_gb"]:
+        plan = probe
+    else:
+        plan = _builder.plan_build(request, _fly_usage())
+    out = {"plan": plan, "caps": activity_feed(1)["caps"]}
     if plan["needs_payment_approval"]:
-        out["payment_approval"]=_builder.payment_approval(plan)
-    log_activity("build-plan", f"{plan['name']}: est ${plan['est_cost_usd']:.2f} "
-                 + ("blocked: "+"; ".join(plan["blocked"]) if plan["blocked"] else "within caps"),
-                 "blocked" if plan["blocked"] else "done")
+        out["payment_approval"] = _builder.payment_approval(plan)
+    if actor_role is None or actor_role == "owner":
+        log_activity("build-plan", f"{plan['name']}: est ${plan['est_cost_usd']:.2f} "
+                     + ("blocked: " + "; ".join(plan["blocked"]) if plan["blocked"] else "within caps"),
+                     "blocked" if plan["blocked"] else "done")
     return out
 
-def execute_build(request, files=None, user=None):
-    planned=plan_build(request,user); plan=planned["plan"]
+def execute_build(request, files=None, user=None, actor_role=None):
+    if files is not None and not isinstance(files, dict):
+        raise ValueError("files must be an object of path -> content")
+    planned = plan_build(request, user, actor_role=actor_role); plan = planned["plan"]
     if plan["blocked"]:
-        return {"executed":False,"reason":"blocked by caps","plan":plan,
-                "payment_approval":planned.get("payment_approval"),
-                "note":"Nothing built or deployed, no payment made. Owner approval/budget needed first."}
+        return {"executed": False, "reason": "blocked by caps", "plan": plan,
+                "payment_approval": planned.get("payment_approval"),
+                "note": "Nothing built or deployed, no payment made. Owner approval/budget needed first."}
+    if actor_role is not None and actor_role != "owner":
+        return {"executed": False, "reason": "owner-only",
+                "plan": plan,
+                "note": "Executing builds on the shared Sprite is owner-only. "
+                        "Nothing built, no payment made."}
+    paid_target = plan["target"] != "existing-sprite" or plan["database"]
+    if paid_target and not _fly.is_owner(user):
+        return {"executed": False, "reason": "owner-only",
+                "plan": plan,
+                "note": "New Sprite/Machine/Postgres deploys spend prepaid "
+                        "credit, so only the connected owner can run them. "
+                        "Nothing built, no payment made."}
+    if plan["database"]:
+        return {"executed": False, "reason": "postgres not configured",
+                "plan": plan,
+                "payment_approval": planned.get("payment_approval"),
+                "note": "Managed Postgres needs the Fly Agent Plan / Fly MCP "
+                        "OAuth or an MPG-capable Fly API token, neither is "
+                        "configured on this Sprite yet. Nothing faked, no "
+                        "payment made. Existing-Sprite and Machine/Sprite "
+                        "targets deploy for real inside caps."}
     if not files:
-        files={"index.html":f"<!doctype html><title>{plan['name']}</title>"
-               f"<h1>{plan['name']}</h1><p>Built by SpriteOps: {request}</p>"}
-    made=_builder.scaffold(DATA,plan,files)
-    # Test: serve check = files exist + entry readable (real deploy target below)
-    entry=Path(made["dir"])/"index.html"
-    tested=entry.is_file() and entry.stat().st_size>0
-    status="running" if tested else "failed"
-    url=None
-    if plan["target"]=="existing-sprite" and tested:
-        url=f"/builds/{plan['name']}/"
-    c=db(); c.execute("INSERT INTO builds(ts,name,request,plan,status,auto_stop_at,url) VALUES(?,?,?,?,?,?,?)",
-                      (time.time(),plan["name"],request,json.dumps(plan),status,plan["auto_stop_at"],url))
+        files = {"index.html": _builder.site_html(request, plan)}
+    made = _builder.scaffold(DATA, plan, files)
+    entry = Path(made["dir"]) / "index.html"
+    tested = entry.is_file() and entry.stat().st_size > 0
+    status = "running" if tested else "failed"
+    url = None
+    resource = {}
+    note = "Live on this Sprite under /builds/ (no new paid resource)."
+    if tested and plan["target"] == "existing-sprite":
+        url = f"/builds/{plan['name']}/"
+    elif tested and plan["target"] == "sprite":
+        try:
+            resource = _fly.fork_sprite(plan["name"])
+            url = f"https://{plan['name']}.sprites.app/builds/{plan['name']}/"
+            note = ("Forked to a new Sprite inside Agent Plan caps; "
+                    "auto-stop at TTL. URL may need the fork's exact "
+                    "hostname from the Fly dashboard if it differs.")
+        except Exception as e:
+            status = "failed"
+            note = f"New Sprite fork failed, nothing deployed there: {e}"
+    elif tested and plan["target"] == "machine":
+        try:
+            resource = _fly.deploy_machine(
+                plan["name"], entry.read_text(errors="replace"))
+            url = resource.get("url")
+            note = ("Deployed to a Fly Machine inside Agent Plan caps; "
+                    "auto-stop at TTL.")
+        except Exception as e:
+            status = "failed"
+            note = f"Machine deploy failed, nothing deployed there: {e}"
+    plan = {**plan, "resource": resource}
+    c = db(); c.execute("INSERT INTO builds(ts,name,request,plan,status,auto_stop_at,url) VALUES(?,?,?,?,?,?,?)",
+                      (time.time(), plan["name"], request, json.dumps(plan), status, plan["auto_stop_at"], url))
     c.commit(); c.close()
     log_activity("build", f"{plan['name']} built {made['files']} target={plan['target']} "
                  f"auto-stop in {plan['ttl_hours']}h", status)
-    return {"executed":tested,"build":plan["name"],"files":made["files"],"url":url,
-            "target":plan["target"],"auto_stop_at":plan["auto_stop_at"],
-            "est_cost_usd":plan["est_cost_usd"],
-            "note":("Live on this Sprite under /builds/ (no new paid resource)."
-                    if url else "Built on disk; new Sprite/Machine/DB creation goes through "
-                    "Fly MCP/API with the same caps and auto-stop.")}
+    return {"executed": status == "running", "build": plan["name"],
+            "files": made["files"], "url": url,
+            "target": plan["target"], "auto_stop_at": plan["auto_stop_at"],
+            "est_cost_usd": plan["est_cost_usd"], "resource": resource,
+            "note": note}
 
 def auto_stop_due():
-    c=db(); rows=[dict(r) for r in c.execute(
-        "SELECT * FROM builds WHERE status='running' AND auto_stop_at<=?",(time.time(),)).fetchall()]
+    c = db(); rows = [dict(r) for r in c.execute(
+        "SELECT * FROM builds WHERE status='running' AND auto_stop_at<=?", (time.time(),)).fetchall()]
     for b in rows:
-        c.execute("UPDATE builds SET status='stopped' WHERE id=?",(b["id"],))
+        c.execute("UPDATE builds SET status='stopped' WHERE id=?", (b["id"],))
     c.commit(); c.close()
     for b in rows:
+        # Stop the real resource too, not just the local row. Databases
+        # are never auto-stopped (Fly keeps them running at low credit).
+        try:
+            plan = json.loads(b.get("plan") or "{}")
+            res = plan.get("resource") or {}
+            if plan.get("target") == "sprite" and res.get("sprite"):
+                _fly.action("stop", {"sprite": res["sprite"]})
+            elif plan.get("target") == "machine" and res.get("app"):
+                _fly.stop_machine(res["app"], res.get("machine_id"))
+        except Exception as e:
+            log_activity("auto-stop", f"{b['name']} TTL reached; resource "
+                         f"stop failed: {str(e)[:160]}", "error")
+            continue
         log_activity("auto-stop", f"{b['name']} stopped at TTL cap", "done")
     return rows
 
-def brain_ask(question, user=None, history=None):
+def build_status(name):
+    """Latest status for a build name, or None if no build row exists."""
+    try:
+        auto_stop_due()
+        c=db(); row=c.execute(
+            "SELECT status FROM builds WHERE name=? ORDER BY id DESC LIMIT 1",
+            (name,)).fetchone(); c.close()
+        return row[0] if row else None
+    except Exception:
+        return None
+
+def brain_ask(question, user=None, history=None, actor_role=None, scope=None):
     gw=None
     for c in gateway_list().get("connections",[]):
         if c.get("provider")=="openrouter" and c.get("gateway_base_url"):
             gw=c["gateway_base_url"]; break
     set_phase("searching","Thinking with LLM brain")
-    r=_brain.run(question,history,_tool_specs(),
-                 lambda n,a:_run_tool(n,a,user),gw,_llm_spend())
+    try:
+        from . import memory as _memory
+        r=_brain.run(question,history,_tool_specs(),
+                     lambda n,a:_run_tool(n,a,user,actor_role=actor_role,scope=scope),gw,_llm_spend(),
+                     memory_context=_memory.context_text(scope))
+    except Exception as e:
+        log_activity("brain", f"brain failed: {str(e)[:200]}", "error")
+        if scope:
+            from . import memory as _memory
+            _memory.remember(scope, "lesson.brain-failure",
+                             "Free brain can rate-limit; finish with a "
+                             "deterministic draft/result instead of hanging.",
+                             "lesson")
+        set_phase("error", f"Brain failed: {str(e)[:120]}")
+        raise
     _add_llm_spend(r.get("cost") or 0)
     log_activity("brain", f"{r.get('provider')}/{r.get('model')} tools={r.get('tools_used')}", "done")
     set_phase("done","Brain answered")
@@ -1063,7 +1877,11 @@ def gateway_list():
         _gw_list.update(ts=time.time(), data=data)
         return data
     except Exception:
-        return _gw_list["data"] or {"available": [], "connections": []}
+        # Cache the failure too, or every state()/ask() pays the timeout.
+        _gw_list["ts"] = time.time()
+        if _gw_list["data"] is None:
+            _gw_list["data"] = {"available": [], "connections": []}
+        return _gw_list["data"]
 
 def connectors_catalog():
     d = gateway_list()
@@ -1138,6 +1956,55 @@ def fetch_readme(repo, user=None):
         return raw.decode("utf-8", "replace")[:24000]
     except Exception:
         return ""
+
+_REPO_META_CACHE = {}
+def _clean_homepage(v):
+    v = (v or "").strip()
+    if v and "://" not in v and re.fullmatch(r"[\w.-]+\.[a-z]{2,}([/?#]\S*)?", v, re.I):
+        v = "https://" + v
+    return v if re.fullmatch(r"https?://[^\s]+", v) else ""
+def repo_meta(repo, user=None, allow_owner_connector=True):
+    """Watched repo's own demo/homepage from GitHub (never another repo's)."""
+    repo = (repo or "").strip()
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+        raise ValueError("repo must be owner/name")
+    hit = _REPO_META_CACHE.get(repo.lower())
+    if hit and time.time() - hit[0] < 600:
+        return hit[1]
+    data, last_err = None, None
+    bases = []
+    if user and user.get("token"):
+        bases.append(("https://api.github.com",
+                      {"Authorization": f"Bearer {user['token']}"}))
+    elif allow_owner_connector:
+        try:
+            base, hdr, _ = _gh_base_headers(user); bases.append((base, hdr))
+        except Exception as e:
+            last_err = e
+    if not any(b == "https://api.github.com" for b, _ in bases):
+        bases.append(("https://api.github.com", {}))
+    for base, hdr in bases:
+        try:
+            req = urllib.request.Request(
+                f"{base}/repos/{repo}",
+                headers={"Accept": "application/vnd.github+json",
+                         "User-Agent": "SpriteOps", **hdr})
+            with urllib.request.urlopen(req, timeout=12) as r:
+                data = json.load(r)
+            break
+        except Exception as e:
+            last_err = e
+    if not isinstance(data, dict) or not data.get("full_name"):
+        raise RuntimeError(f"could not load {repo} from GitHub: {last_err}")
+    out = {"repo": data["full_name"],
+           "homepage": _clean_homepage(data.get("homepage")),
+           "html_url": data.get("html_url") or f"https://github.com/{repo}",
+           "description": data.get("description") or ""}
+    # Never cache private repos: the cache is shared across visitors, so a
+    # private repo's homepage/description would leak to unauthenticated calls.
+    if not data.get("private"):
+        _REPO_META_CACHE[repo.lower()] = (time.time(), out)
+    return out
 
 _HACK_PLATFORMS = ("dorahacks", "devpost", "hackquest", "ethglobal", "buidlbox",
                    "taikai", "hackerearth", "mlh.io", "gitcoin")
@@ -1226,7 +2093,7 @@ def find_hackathon_repos(user=None, st=None):
     with ThreadPoolExecutor(max_workers=8) as ex:
         scored = list(ex.map(check, repos[:200]))
     scored.sort(key=lambda r: (r["score"], r.get("pushed_at", "")), reverse=True)
-    return {"source": source, "checked": len(repos),
+    return {"source": source, "checked": len(scored), "total_repos": len(repos),
             "ranked": [r for r in scored if r["score"] >= 35],
             "possible": [r for r in scored if 18 <= r["score"] < 35]}
 
@@ -1244,8 +2111,7 @@ def _is_github_activity_query(q):
         bool(re.search(r"\bmy (github )?(streak|activity|contributions?)\b", q))
 
 def _period(q):
-    import datetime as _dt
-    today = _dt.date.today()
+    today = _dt.datetime.now(WAT).date()
     m = re.search(r"\b(?:last|past) (\d{1,3}) days?\b", q)
     if m:
         n = max(1, min(365, int(m.group(1))))
@@ -1265,7 +2131,7 @@ def _period(q):
 
 def github_activity(q, user=None):
     """Active days/streak/commits/PRs/issues/repos from real GitHub data."""
-    import datetime as _dt, urllib.parse
+    import urllib.parse
     base, hdr, source = _gh_base_headers(user)
     login = (user or {}).get("login")
     if not login:
@@ -1288,8 +2154,8 @@ def github_activity(q, user=None):
         if page == 3:
             capped = True
     def eday(e):
-        try: return _dt.date.fromisoformat((e.get("created_at") or "")[:10])
-        except Exception: return None
+        d = _parse_dt(e.get("created_at"))
+        return d.astimezone(WAT).date() if d else None
     in_period = [e for e in events if eday(e) and start <= eday(e) <= end]
     active_days = {eday(e) for e in in_period}
     pushes = [e for e in in_period if e.get("type") == "PushEvent"]
@@ -1320,14 +2186,13 @@ def github_activity(q, user=None):
             None, hdr)
         if r["ok"]:
             for it in (r["data"].get("items") or []):
-                d = (((it.get("commit") or {}).get("author") or {}).get("date") or "")[:10]
-                try:
-                    dd = _dt.date.fromisoformat(d)
+                d = _parse_dt(((it.get("commit") or {}).get("author") or {}).get("date"))
+                if d:
+                    dd = d.astimezone(WAT).date()
                     if start <= dd <= end: active_days.add(dd)
-                except Exception: pass
     # streak from all known active days (events window)
     all_days = {eday(e) for e in events if eday(e)}
-    today = _dt.date.today()
+    today = _dt.datetime.now(WAT).date()
     streak, cur = 0, today if today in all_days else today - _dt.timedelta(days=1)
     while cur in all_days:
         streak += 1; cur -= _dt.timedelta(days=1)
@@ -1335,7 +2200,7 @@ def github_activity(q, user=None):
     days_sorted = sorted(active_days)
     day_list = ", ".join(d.strftime("%d %b") for d in days_sorted[-10:])
     parts = [f"You've been active on GitHub on {len(active_days)} day(s) in {label} "
-             f"({start.strftime('%d %b')} to {end.strftime('%d %b %Y')}), @{login} via {source}."]
+             f"({start.strftime('%d %b')} to {end.strftime('%d %b %Y')}, Africa/Lagos), @{login} via {source}."]
     if day_list:
         parts.append(f"Active days: {day_list}" + (f" and {len(days_sorted)-10} earlier" if len(days_sorted) > 10 else "") + ".")
     parts.append(f"Commits: {commits if commits is not None else commits_ev}"
@@ -1733,24 +2598,28 @@ def get_hackathon(repo):
     row = c.execute("SELECT * FROM hackathons WHERE repo=?", (repo,)).fetchone(); c.close()
     return hackathon_row(row)
 def save_hackathon(d):
-    repo = (d.get("repo") or "").strip()
+    if not isinstance(d, dict): raise ValueError("hackathon must be an object")
+    s = lambda k: d.get(k).strip() if isinstance(d.get(k), str) else ""
+    repo = s("repo")
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
         raise ValueError("repo must be owner/name")
     for k in ("demo_url", "post_url", "submission_url"):
-        v = (d.get(k) or "").strip()
+        v = s(k)
         if v and not re.match(r"https://[^\s]+$", v):
             raise ValueError(k + " must be an https URL or empty")
     checklist = d.get("checklist")
     if not isinstance(checklist, list) or not checklist:
         checklist = [{"label": x, "done": False} for x in CHECKLIST_DEFAULT]
-    checklist = [{"label": str(x.get("label", ""))[:80], "done": bool(x.get("done"))}
-                 for x in checklist if str(x.get("label", "")).strip()][:12]
+    checklist = [{"label": str(x.get("label", "") if isinstance(x, dict) else x)[:80],
+                  "done": bool(x.get("done")) if isinstance(x, dict) else False}
+                 for x in checklist
+                 if str(x.get("label", "") if isinstance(x, dict) else x).strip()][:12]
     c = db()
     c.execute("INSERT OR REPLACE INTO hackathons VALUES(?,?,?,?,?,?,?,?,?)",
-              (repo, (d.get("name") or "")[:120], (d.get("deadline") or "")[:40],
-               (d.get("demo_url") or "").strip(), (d.get("post_url") or "").strip(),
-               (d.get("submission_url") or "").strip(), json.dumps(checklist),
-               (d.get("next_action") or "")[:240], time.time()))
+              (repo, s("name")[:120], s("deadline")[:40],
+               s("demo_url"), s("post_url"),
+               s("submission_url"), json.dumps(checklist),
+               s("next_action")[:240], time.time()))
     c.commit(); c.close()
     return get_hackathon(repo)
 
@@ -1825,15 +2694,17 @@ def get_flow(repo=None):
     return d
 
 def save_flow(body):
-    repo = (body.get("repo") or "").strip()
+    if not isinstance(body, dict): raise ValueError("flow must be an object")
+    repo = body.get("repo").strip() if isinstance(body.get("repo"), str) else ""
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
         raise ValueError("flow repo must be owner/name")
-    steps = {k: bool((body.get("steps") or {}).get(k)) for k in
+    steps_in = body.get("steps") if isinstance(body.get("steps"), dict) else {}
+    steps = {k: bool(steps_in.get(k)) for k in
              ("scan", "repro", "patch_draft", "digest", "only_on_change")}
     dests = []
     valid = {d["id"] for d in FLOW_DESTINATIONS}
-    for d in body.get("destinations") or []:
-        if d.get("id") in valid:
+    for d in body.get("destinations") if isinstance(body.get("destinations"), list) else []:
+        if isinstance(d, dict) and d.get("id") in valid:
             dests.append({"id": d["id"], "target": str(d.get("target") or "")[:200]})
     c = db(); _flow_tables(c)
     c.execute("DELETE FROM flows WHERE repo=?", (repo,))
@@ -1871,11 +2742,18 @@ def _create_dispatches(flow, run_id, repo, digest, thread):
         cur = c.execute("INSERT INTO dispatches(flow_run_id,ts,destination,target,payload,status)"
                         " VALUES(?,?,?,?,?,?)",
                         (run_id, time.time(), d["id"], d.get("target", ""), payload, state))
-        made.append(cur.lastrowid)
-        log_event("dispatch", f"{d['id']} dispatch #{cur.lastrowid}: {state}", repo)
-    c.commit(); c.close(); return made
+        made.append((cur.lastrowid, d["id"], state))
+    c.commit(); c.close()
+    # Log after commit: log_event opens its own connection, which would
+    # otherwise block on this transaction's lock (5s busy-timeout each)
+    # and silently drop the event.
+    for dispatch_id, dest, state in made:
+        log_event("dispatch", f"{dest} dispatch #{dispatch_id}: {state}", repo)
+    return [m[0] for m in made]
 
 def run_flow(repo, trigger="manual", watch_result=None):
+    if not isinstance(repo, str) or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+        raise ValueError("repo must be owner/name")
     flow = get_flow(repo)
     if not flow["enabled"] and trigger != "manual":
         return None
@@ -1890,7 +2768,7 @@ def run_flow(repo, trigger="manual", watch_result=None):
             try: watch_result = watch(repo, "flow")
             finally: _in_flow["on"] = False
         diff = watch_result["diff"]; n = sum(len(v) for v in diff.values())
-        detail = [f"scan: {n} change(s)"]
+        detail = [f"scan: {n} issue/PR change(s)"]
         if flow["steps"].get("only_on_change") and n == 0 and trigger != "manual":
             status = "done_no_change"
         else:

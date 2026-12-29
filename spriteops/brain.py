@@ -103,10 +103,78 @@ def status(gateway_openrouter=None):
 
 
 class BrainError(RuntimeError):
-    pass
+    def __init__(self, msg, status=None, retry_after=None):
+        super().__init__(msg)
+        self.status = status
+        self.retry_after = retry_after
 
 
-def _post(url, payload, key=None, timeout=45):
+# Per-provider cooldown (monotonic deadline). Keyless Pollinations allows
+# 1 reply / 45s per network, so a tool loop's second call would 402 if it
+# went straight back there; remember that and fail over first instead.
+_cooldowns = {}
+# Minimum gap between successful calls, by provider (seconds).
+_MIN_GAP = {"pollinations": 46}
+
+
+def _cooldown_left(provider):
+    return max(0.0, _cooldowns.get(provider, 0) - time.monotonic())
+
+
+def _set_cooldown(provider, seconds):
+    if seconds and seconds > 0:
+        _cooldowns[provider] = max(_cooldowns.get(provider, 0),
+                                   time.monotonic() + min(float(seconds), 86400))
+
+
+def _norm_retry(v):
+    """Seconds, or an epoch timestamp some providers return instead."""
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return None
+    if v > 1e11:  # epoch milliseconds
+        v = v / 1000 - time.time()
+    elif v > 1e9:  # epoch seconds
+        v = v - time.time()
+    return max(0.0, v)
+
+
+def _fmt_wait(seconds):
+    s = int(seconds) + 1
+    if s < 90:
+        return f"{s}s"
+    if s < 5400:
+        return f"about {round(s / 60)} min"
+    return f"about {s / 3600:.1f}h"
+
+
+def _parse_retry_after(headers, body):
+    if headers and headers.get("Retry-After"):
+        v = _norm_retry(headers["Retry-After"])
+        if v is not None:
+            return v
+        try:  # HTTP-date form
+            from email.utils import parsedate_to_datetime
+            dt = parsedate_to_datetime(headers["Retry-After"])
+            return max(0.0, dt.timestamp() - time.time())
+        except Exception:
+            pass
+    try:
+        d = json.loads(body)
+        err = d.get("error") or {}
+        for v in (err.get("retry_after"), d.get("retry_after")):
+            if v is not None and _norm_retry(v) is not None:
+                return _norm_retry(v)
+        msg = str(err.get("message") or "")
+    except Exception:
+        msg = body or ""
+    import re
+    m = re.search(r"[Rr]etry (?:after|in) (\d+)\s*s", msg)
+    return float(m.group(1)) if m else None
+
+
+def _post(url, payload, key=None, timeout=20):
     req = urllib.request.Request(url, data=json.dumps(payload).encode(), method="POST",
         headers={"Content-Type": "application/json", "User-Agent": "SpriteOps-Brain",
                  **({"Authorization": f"Bearer {key}"} if key else {})})
@@ -114,8 +182,19 @@ def _post(url, payload, key=None, timeout=45):
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.load(r)
     except urllib.error.HTTPError as e:
-        body = e.read().decode("utf-8", "replace")[:300]
-        raise BrainError(f"LLM provider HTTP {e.code}: {body}")
+        body = e.read().decode("utf-8", "replace")[:600]
+        retry = _parse_retry_after(e.headers, body)
+        # Surface only the provider's short message, never raw JSON in chat.
+        detail = ""
+        try:
+            detail = str((json.loads(body).get("error") or {}).get("message") or "")
+        except Exception:
+            pass
+        if e.code in (402, 429):
+            raise BrainError((detail or "free-tier rate limit reached")[:160],
+                             status=e.code, retry_after=retry)
+        raise BrainError(f"LLM provider HTTP {e.code}" + (f": {detail[:160]}" if detail else ""),
+                         status=e.code, retry_after=retry)
     except Exception as e:
         raise BrainError(f"LLM provider unreachable: {e}")
 
@@ -132,28 +211,73 @@ def chat(messages, gateway_openrouter=None, tools=None, spend_used=0.0):
     if cap > 0 and spend_used >= cap:
         raise BrainError(f"LLM spend cap reached (${spend_used:.4f} of ${cap:.2f}); "
                          "owner must raise SPRITEOPS_LLM_SPEND_CAP_USD")
-    errors = []
-    for p in provs:
-        model = os.environ.get("SPRITEOPS_BRAIN_MODEL") or FREE_MODELS[p["provider"]][0]
-        if cap <= 0 and not _is_free_model(p["provider"], model):
-            errors.append(f"{p['provider']}: model {model} is paid and cap is $0")
-            continue
-        payload = {"model": model, "messages": messages, "temperature": 0.4,
-                   "max_tokens": 1200}
-        if tools:
-            payload["tools"] = tools
-            payload["tool_choice"] = "auto"
-        url = p["base"] if p["provider"] == "pollinations" else p["base"] + "/chat/completions"
-        try:
-            d = _post(url, payload, p["key"])
-        except BrainError as e:
-            errors.append(str(e)); continue
-        msg = ((d.get("choices") or [{}])[0].get("message") or {})
-        usage = d.get("usage") or {}
-        return {"text": (msg.get("content") or "").strip(),
-                "tool_calls": msg.get("tool_calls") or [],
-                "model": d.get("model") or model, "provider": p["provider"],
-                "via": p["via"], "cost": float(usage.get("cost") or 0)}
+    # Rounds: try every provider not in cooldown; if all are rate-limited
+    # and the shortest wait is bearable, wait it out and retry once instead
+    # of dumping the provider's 402/429 on the user.
+    try:
+        max_wait = max(0.0, float(os.environ.get("SPRITEOPS_BRAIN_MAX_WAIT", "15")))
+    except ValueError:
+        max_wait = 15.0
+    errors, waited = [], 0.0
+    deadline = time.monotonic() + 45
+    for _round in range(3):
+        for p in provs:
+            if _cooldown_left(p["provider"]) > 0:
+                continue
+            model = os.environ.get("SPRITEOPS_BRAIN_MODEL") or FREE_MODELS[p["provider"]][0]
+            if cap <= 0 and not _is_free_model(p["provider"], model):
+                errors.append(f"{p['provider']}: model {model} is paid and cap is $0")
+                continue
+            payload = {"model": model, "messages": messages, "temperature": 0.4,
+                       "max_tokens": 1200}
+            if tools:
+                payload["tools"] = tools
+                payload["tool_choice"] = "auto"
+            url = p["base"] if p["provider"] == "pollinations" else p["base"] + "/chat/completions"
+            try:
+                d = _post(url, payload, p["key"])
+            except BrainError as e:
+                errors.append(f"{p['provider']}: {e}")
+                if e.status in (402, 429):
+                    _set_cooldown(p["provider"],
+                                  e.retry_after or _MIN_GAP.get(p["provider"], 60))
+                continue
+            try:
+                if not isinstance(d, dict):
+                    raise ValueError("response is not a JSON object")
+                msg = ((d.get("choices") or [{}])[0].get("message") or {})
+                content = msg.get("content") or ""
+                if isinstance(content, list):  # content-parts shape
+                    content = "".join(str(x.get("text") or "") for x in content
+                                      if isinstance(x, dict))
+                usage = d.get("usage") or {}
+                try:
+                    cost = float(usage.get("cost") or 0)
+                except (TypeError, ValueError):
+                    cost = 0.0
+                result = {"text": str(content).strip(),
+                          "tool_calls": msg.get("tool_calls") or [],
+                          "model": d.get("model") or model, "provider": p["provider"],
+                          "via": p["via"], "cost": cost}
+            except Exception as e:  # malformed success: fail over, don't crash
+                errors.append(f"{p['provider']}: malformed response ({e})")
+                continue
+            _set_cooldown(p["provider"], _MIN_GAP.get(p["provider"], 0))
+            return result
+        waits = [_cooldown_left(p["provider"]) for p in provs]
+        waits = [w for w in waits if w > 0]
+        if not waits:
+            break
+        shortest = min(waits)
+        if waited + shortest > max_wait or time.monotonic() + shortest > deadline:
+            detail = "; ".join(errors[-len(provs):])[:300]
+            raise BrainError(
+                "free brain is rate-limited right now"
+                + (f" ({detail})" if detail else "")
+                + f"; try again in {_fmt_wait(shortest)}",
+                status=429, retry_after=shortest)
+        time.sleep(shortest + 1)
+        waited += shortest + 1
     raise BrainError("; ".join(errors) or "all LLM providers failed")
 
 
@@ -165,36 +289,59 @@ Money rules: never spend, pay, top up credit, or add a card. Payment always need
 owner's explicit approval outside you. Builds/deploys stay inside the prepaid caps the
 tools report; if a cap blocks you, stop and explain. Destructive actions need typed
 confirmation from the owner. Keep replies speakable: short paragraphs, no markdown tables
-unless asked."""
+unless asked.
+Work rules: a draft/write request is done only when the actual draft text is in your
+reply; never say you are working on it, never leave a task "live" or "building"
+without a result, and never claim you saved/posted/submitted anything unless a tool
+result proves it. Drafts are never published or submitted without explicit approval.
+Report rules: never return a bare "zero/no changes". Distinguish sources:
+GitHub commits/PRs/issues, live Sprite app deploys/checkpoints, local/public
+staging, and watch scans (issue/PR snapshot only, not commits/deploys). Use
+Africa/Lagos periods for today/yesterday/this week. If GitHub has no commits
+but the live app changed, say GitHub is unsynced and sync is pending. Use the
+repo_report tool for repo change/report questions.
+Prefer answering directly over tool calls; use at most a few tool steps, and if a
+tool or provider fails, finish with the best usable result or a clear error instead
+of retrying in a loop. Apply learned memory for this user/workspace when present."""
 
 
 def run(question, history, tool_specs, tool_runner, gateway_openrouter=None,
-        spend_used=0.0, max_steps=6):
+        spend_used=0.0, max_steps=3, memory_context=""):
     """Tool loop. tool_runner(name, args) -> JSON-able result (may include actions)."""
-    messages = [{"role": "system", "content": SYSTEM}]
+    messages = [{"role": "system", "content": SYSTEM + (("\n\n" + memory_context) if memory_context else "")}]
+    deadline = time.monotonic() + 60
     for h in (history or [])[-10:]:
         role = "assistant" if h.get("role") == "assistant" else "user"
         if h.get("text"):
             messages.append({"role": role, "content": str(h["text"])[:2000]})
     messages.append({"role": "user", "content": question})
-    actions, used, cost, model = [], [], 0.0, None
+    actions, used, cost, model, provider = [], [], 0.0, None, None
     spent = spend_used
     for _ in range(max_steps):
+        if time.monotonic() > deadline:
+            break
         r = chat(messages, gateway_openrouter, tools=tool_specs, spend_used=spent)
         cost += r["cost"]; spent += r["cost"]; model = r["model"]
+        provider = r["provider"]
         if not r["tool_calls"]:
             return {"answer": r["text"] or "I don't have an answer for that yet.",
                     "actions": actions, "tools_used": used,
                     "model": model, "provider": r["provider"], "cost": cost}
-        messages.append({"role": "assistant", "content": r["text"] or None,
+        messages.append({"role": "assistant", "content": r["text"] or "",
                          "tool_calls": r["tool_calls"]})
         for tc in r["tool_calls"]:
             fn = tc.get("function") or {}
             name = fn.get("name", "")
-            try:
-                args = json.loads(fn.get("arguments") or "{}")
-            except Exception:
-                args = {}
+            raw_args = fn.get("arguments") or {}
+            if isinstance(raw_args, dict):  # some providers return an object
+                args = raw_args
+            else:
+                try:
+                    args = json.loads(raw_args)
+                    if not isinstance(args, dict):
+                        args = {}
+                except Exception:
+                    args = {}
             used.append(name)
             try:
                 result = tool_runner(name, args)
@@ -205,7 +352,8 @@ def run(question, history, tool_specs, tool_runner, gateway_openrouter=None,
             messages.append({"role": "tool", "tool_call_id": tc.get("id", name),
                              "content": json.dumps(result, default=str)[:6000]})
     return {"answer": "I ran several tool steps and need you to narrow that down.",
-            "actions": actions, "tools_used": used, "model": model, "cost": cost}
+            "actions": actions, "tools_used": used, "model": model,
+            "provider": provider, "cost": cost}
 
 
 def used_names(used):

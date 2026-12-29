@@ -13,7 +13,7 @@ Any step needing money creates a payment-approval request instead:
 owner approves in Link app via `fly billing credits buy <amt> -o <org>
 --pay-with link` (MPP). This module never pays, never adds a card.
 """
-import json, os, re, time
+import html, json, os, re, time
 from pathlib import Path
 
 AGENT_PLAN = {"max_machines": 3, "max_sprites": 3, "max_volume_gb": 5,
@@ -58,7 +58,8 @@ def estimate(plan):
 def plan_build(request, usage=None):
     """Deterministic plan + cap check. usage: {machines, sprites, credit_usd}."""
     usage = usage or {}
-    q = (request or "").lower()
+    if not isinstance(request, str): request = ""
+    q = request.lower()
     target = ("machine" if re.search(r"\bmachine\b", q)
               else "sprite" if re.search(r"\b(new|another|separate) sprite\b", q)
               else "existing-sprite")
@@ -75,12 +76,20 @@ def plan_build(request, usage=None):
     }
     plan["est_cost_usd"] = estimate(plan)
     blocks = []
-    if usage.get("machines", 0) + plan["machines"] > AGENT_PLAN["max_machines"]:
+    # Unknown usage is never assumed to be zero: a new paid resource is
+    # blocked until its current count can actually be read.
+    if plan["machines"] and usage.get("machines") is None:
+        blocks.append("Machine count unknown (set FLY_API_TOKEN on the Sprite "
+                      "so the Machines API can be read); not assuming zero")
+    elif (usage.get("machines") or 0) + plan["machines"] > AGENT_PLAN["max_machines"]:
         blocks.append(f"Agent Plan cap: max {AGENT_PLAN['max_machines']} Machines")
-    if usage.get("sprites", 0) + plan["sprites"] > AGENT_PLAN["max_sprites"]:
+    if plan["sprites"] and usage.get("sprites") is None:
+        blocks.append("Sprite count unknown (Sprites API token not readable); "
+                      "not assuming zero")
+    elif (usage.get("sprites") or 0) + plan["sprites"] > AGENT_PLAN["max_sprites"]:
         blocks.append(f"Agent Plan cap: max {AGENT_PLAN['max_sprites']} Sprites")
-    if plan["volume_gb"] > AGENT_PLAN["max_volume_gb"]:
-        blocks.append(f"Agent Plan cap: volumes up to {AGENT_PLAN['max_volume_gb']}GB")
+    if (usage.get("volume_gb") or 0) + plan["volume_gb"] > AGENT_PLAN["max_volume_gb"]:
+        blocks.append(f"Agent Plan cap: volumes up to {AGENT_PLAN['max_volume_gb']}GB total")
     budget = budget_usd()
     if plan["est_cost_usd"] > budget:
         blocks.append(f"estimated ${plan['est_cost_usd']:.2f} over build budget "
@@ -94,17 +103,23 @@ def plan_build(request, usage=None):
     return plan
 
 
-def payment_approval(plan, org="crypjo-hub"):
+def payment_approval(plan, org=None):
     """Approval request only. Owner approves in Link; agent never pays."""
+    org = org or os.environ.get("FLY_ORG", "crypjo-hub")
     need = max(plan.get("est_cost_usd", 0), 5)
     amount = next((a for a in AGENT_PLAN["credit_amounts"] if a >= need), 100)
     return {
         "kind": "mpp_credit_topup", "amount_usd": amount, "org": org,
         "reason": f"SpriteOps build '{plan['name']}': {plan['request'][:160]}",
         "owner_command": f"fly billing credits buy {amount} -o {org} --pay-with link",
-        "how": "Owner runs/approves in the Link app (MPP 402 challenge). "
+        "checkout_command": f"fly billing credits buy {max(amount, 25)} -o {org} "
+                            "--pay-with checkout --no-wait",
+        "how": "Owner approves each payment outside the agent: Link app "
+               "(MPP, $5/$10/$25/$50/$100), Stripe Checkout page "
+               "($25-$1,000), or USDC on Tempo after the first purchase. "
                "First purchase moves a no-card org to the Agent Plan; "
-               "Machines/Sprites auto-stop before credit runs out.",
+               "Machines/Sprites auto-stop before credit runs out, "
+               "databases keep running.",
         "executed": False,
     }
 
@@ -114,11 +129,14 @@ def scaffold(root, plan, files=None):
     dest = Path(root) / "builds" / plan["name"]
     dest.mkdir(parents=True, exist_ok=True)
     written = []
-    for rel, content in (files or {}).items():
+    for rel, content in (files if isinstance(files, dict) else {}).items():
+        if not isinstance(rel, str): continue
         rel = rel.lstrip("/")
         if ".." in rel.split("/"):
             continue
         p = dest / rel
+        if dest.resolve() not in p.resolve().parents:
+            continue  # symlink/`..` escape out of the build dir
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(str(content)[:200000])
         written.append(rel)
@@ -131,3 +149,65 @@ def due_stops(builds, now=None):
     now = now or time.time()
     return [b for b in builds if b.get("auto_stop_at", 0) <= now
             and b.get("status") == "running"]
+
+
+def site_html(request, plan):
+    """Instant real page for a website build, no LLM round-trip.
+
+    A build request must never stall on the free brain's rate limit:
+    the deterministic path renders a complete, escaped single-page
+    site from the request itself (sections named in the request are
+    included), and the brain can refine it afterwards if asked.
+    """
+    req = str(request or "").strip()
+    title = plan["name"].replace("-", " ").strip().title() or "Website"
+    # "landing page for a bakery with menu and contact" -> "Bakery"
+    m = re.search(r"\bfor (?:a |an |the )?([a-z0-9 ]{2,40}?)(?: with | and |$)",
+                  req.lower())
+    if m:
+        title = m.group(1).strip().title()
+    q = req.lower()
+    sections = [("about", "About",
+                 f"Welcome to {title}. This site was built and deployed "
+                 "by SpriteOps on a Fly Sprite.")]
+    if re.search(r"\b(menu|food|bakery|restaurant|cafe|coffee)\b", q):
+        sections.append(("menu", "Menu",
+                         "Fresh every day. Ask us about today's specials, "
+                         "seasonal items and custom orders."))
+    if re.search(r"\b(shop|store|product|sell|price|pricing)\b", q):
+        sections.append(("shop", "Shop",
+                         "Browse our products and pricing. "
+                         "Contact us to place an order."))
+    if re.search(r"\b(portfolio|work|project|gallery)\b", q):
+        sections.append(("work", "Work",
+                         "Selected work and recent projects."))
+    if re.search(r"\b(service|booking|book|appointment)\b", q):
+        sections.append(("services", "Services",
+                         "What we offer, and how to book."))
+    sections.append(("contact", "Contact",
+                     "Get in touch — we reply as soon as we can."))
+    nav = "".join(f'<a href="#{i}">{html.escape(t)}</a>'
+                  for i, t, _ in sections)
+    body = "".join(
+        f'<section id="{i}"><h2>{html.escape(t)}</h2>'
+        f"<p>{html.escape(text)}</p></section>"
+        for i, t, text in sections)
+    return (
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+        "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+        f"<title>{html.escape(title)}</title><style>"
+        "body{font-family:system-ui,sans-serif;margin:0;color:#111;background:#fff}"
+        "header{padding:4rem 1.25rem 2rem;text-align:center}"
+        "h1{font-size:clamp(2rem,6vw,3.5rem);margin:0 0 .5rem}"
+        "nav{display:flex;gap:1.25rem;justify-content:center;flex-wrap:wrap;"
+        "padding:1rem;border-block:1px solid #e5e5e5}"
+        "nav a{color:#111;text-decoration:none;font-weight:600}"
+        "main{max-width:44rem;margin:0 auto;padding:1rem 1.25rem 4rem}"
+        "section{padding:2rem 0;border-bottom:1px solid #eee}"
+        "footer{text-align:center;padding:2rem;color:#666;font-size:.9rem}"
+        "</style></head><body>"
+        f"<header><h1>{html.escape(title)}</h1>"
+        f"<p>{html.escape(req[:160])}</p></header>"
+        f"<nav>{nav}</nav><main>{body}</main>"
+        "<footer>Built by SpriteOps on Fly Sprites</footer>"
+        "</body></html>")

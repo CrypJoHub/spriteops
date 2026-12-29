@@ -35,21 +35,31 @@ def is_owner(user):
     return bool(user) and str(user.get("login", "")).lower() == OWNER.lower()
 
 
+_SECRET_VALUE = re.compile(
+    r"\bfm2_[A-Za-z0-9_\-]{8,}"
+    r"|\bBearer\s+[A-Za-z0-9_\-\.]{12,}"
+    r"|\b(?:sk|ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_\-]{8,}")
+
+
 def redact(obj, key=""):
     if isinstance(obj, dict):
         out = {}
         for k, v in obj.items():
             if k == "env" and isinstance(v, dict):
                 out[k] = {ek: "[redacted]" for ek in v}
-            elif SECRET_KEY.search(str(k)) and isinstance(v, (str, int, float)) and v:
+            elif SECRET_KEY.search(str(k)) and not isinstance(v, list) \
+                    and v not in (None, "", True, False):
+                # Any shape: {"token": {"value": ...}} must not slip through.
+                # Booleans (token_present) carry no secret and stay readable;
+                # lists (tokens: [...]) recurse so ids stay visible.
                 out[k] = "[redacted]"
             else:
                 out[k] = redact(v, k)
         return out
     if isinstance(obj, list):
         return [redact(x, key) for x in obj]
-    if isinstance(obj, str) and re.search(r"\bfm2_[A-Za-z0-9_\-]{8,}", obj):
-        return re.sub(r"\bfm2_[A-Za-z0-9_\-]{8,}", "[redacted token]", obj)
+    if isinstance(obj, str):
+        return _SECRET_VALUE.sub("[redacted token]", obj)
     return obj
 
 
@@ -116,7 +126,8 @@ def api(method, path, body=None, timeout=25, stream_lines=0):
                     try:
                         lines.append(redact(json.loads(raw)))
                     except Exception:
-                        lines.append({"line": raw.decode("utf-8", "replace")[:500]})
+                        lines.append({"line": redact(
+                            raw.decode("utf-8", "replace")[:500])})
                 return {"lines": lines}
             raw = r.read()
             if not raw:
@@ -124,7 +135,7 @@ def api(method, path, body=None, timeout=25, stream_lines=0):
             try:
                 return redact(_parse_json_body(raw))
             except Exception:
-                return {"text": raw.decode("utf-8", "replace")[:4000]}
+                return {"text": redact(raw.decode("utf-8", "replace")[:4000])}
     except urllib.error.HTTPError as e:
         raw = e.read()
         try:
@@ -194,31 +205,53 @@ def _flat_service(svc):
     return None
 
 
-def rotate_github_oauth_secret(new_secret):
-    """Replace GITHUB_OAUTH_CLIENT_SECRET in the http service env via the
-    Fly token, preserving the full service definition and every other env
-    variable exactly. Verifies by re-reading. Returns counts only."""
+def _update_service_env(updates):
+    """Merge `updates` into the http service env via the Fly token,
+    preserving the full service definition and every other env variable
+    exactly. Verifies by re-reading. Returns counts only; values are
+    never returned, logged or stored."""
     s = urllib.parse.quote(SPRITE)
     path = f"/v1/sprites/{s}/services/http"
     definition = _flat_service(_raw_api("GET", path))
     if definition is None:
         raise FlyError(502, {"message": "unexpected http service definition shape"})
     old_env = dict(definition["env"])
-    definition["env"] = {**old_env, "GITHUB_OAUTH_CLIENT_SECRET": new_secret}
+    definition["env"] = {**old_env, **updates}
     _raw_api("PUT", path, definition)  # response discarded: may echo env
     check = _flat_service(_raw_api("GET", path))
     new_env = check.get("env") if check else None
     if not isinstance(new_env, dict):
         raise FlyError(502, {"message": "could not verify http service env after update"})
-    if new_env.get("GITHUB_OAUTH_CLIENT_SECRET") != new_secret:
-        raise FlyError(502, {"message": "env update did not take; secret unchanged"})
+    if any(new_env.get(k) != v for k, v in updates.items()):
+        raise FlyError(502, {"message": "env update did not take; values unchanged"})
     changed = [k for k in set(old_env) | set(new_env)
-               if k != "GITHUB_OAUTH_CLIENT_SECRET"
+               if k not in updates
                and old_env.get(k) != new_env.get(k)]
     if changed:
         raise FlyError(502, {"message": "env verification failed: other variables "
                                         "changed (" + ", ".join(sorted(changed)) + ")"})
-    return {"updated": True, "env_keys_preserved": len(new_env)}
+    return {"updated": True, "env_keys_preserved": len(new_env),
+            "env_keys_set": sorted(updates)}
+
+
+def rotate_github_oauth_secret(new_secret):
+    """Replace GITHUB_OAUTH_CLIENT_SECRET in the http service env."""
+    return _update_service_env({"GITHUB_OAUTH_CLIENT_SECRET": new_secret})
+
+
+def set_workos_env(client_id, api_key):
+    """Set WORKOS_CLIENT_ID + WORKOS_API_KEY in the http service env.
+    The API key arrives only over the one-time setup form (HTTPS POST to
+    this service) and is written straight to the service env; it is
+    never returned, logged or stored on disk."""
+    client_id = str(client_id or "").strip()
+    api_key = str(api_key or "").strip()
+    if not re.fullmatch(r"client_[A-Za-z0-9_\-]{8,128}", client_id):
+        raise FlyError(400, {"message": "client ID must look like client_..."})
+    if not re.fullmatch(r"sk_[A-Za-z0-9_\-]{8,256}", api_key):
+        raise FlyError(400, {"message": "API key must look like sk_..."})
+    return _update_service_env({"WORKOS_CLIENT_ID": client_id,
+                                "WORKOS_API_KEY": api_key})
 
 
 def restart_http_service():
@@ -245,6 +278,8 @@ def _usage_q(period):
 
 def overview(period="month"):
     """Every Fly section, each honestly ok/error. Parallel, bounded."""
+    if period not in ("today", "week", "month"):
+        period = "month"
     s = urllib.parse.quote(SPRITE)
     jobs = {
         "sprite": lambda: api("GET", f"/v1/sprites/{s}"),
@@ -272,6 +307,11 @@ def overview(period="month"):
     return {"configured": configured(), "sprite": SPRITE, "org": ORG,
             "api_version": VERSION, "period": period, "sections": sections,
             "fetched_at": time.time()}
+
+
+def _q(v):
+    """Quote one path segment (no / traversal via id params)."""
+    return urllib.parse.quote(str(v or ""), safe="")
 
 
 def _name(v, what="name"):
@@ -382,15 +422,15 @@ def action(name, params=None):
                                          "until_ms": int(p.get("until_ms") or time.time() * 1000)}),
                                      timeout=20, stream_lines=200),
         # connectors
-        "connector_get": lambda: api("GET", f"/v1/oauth/connections/{urllib.parse.quote(str(p.get('id','')))}"),
-        "connector_usage": lambda: api("GET", f"/v1/oauth/connections/{urllib.parse.quote(str(p.get('id','')))}/usage"),
-        "connector_balance": lambda: api("GET", f"/v1/oauth/connections/{urllib.parse.quote(str(p.get('id','')))}/balance"),
-        "connector_policy": lambda: api("PUT", f"/v1/oauth/connections/{urllib.parse.quote(str(p.get('id','')))}",
+        "connector_get": lambda: api("GET", f"/v1/oauth/connections/{_q(p.get('id',''))}"),
+        "connector_usage": lambda: api("GET", f"/v1/oauth/connections/{_q(p.get('id',''))}/usage"),
+        "connector_balance": lambda: api("GET", f"/v1/oauth/connections/{_q(p.get('id',''))}/balance"),
+        "connector_policy": lambda: api("PUT", f"/v1/oauth/connections/{_q(p.get('id',''))}",
                                         {"access_policy": _json_param(p, "access_policy")}),
         "connector_custom_create": lambda: api("POST", "/v1/oauth/connections/custom_api",
                                                _json_param(p, "definition")),
         "connector_custom_update": lambda: api(
-            "PUT", f"/v1/oauth/connections/custom_api/{urllib.parse.quote(str(p.get('id','')))}",
+            "PUT", f"/v1/oauth/connections/custom_api/{_q(p.get('id',''))}",
             _json_param(p, "definition")),
         "connector_custom_test": lambda: api("POST", "/v1/oauth/connections/custom_api/test",
                                              _json_param(p, "definition")),
@@ -404,20 +444,20 @@ def action(name, params=None):
             "POST", f"/v1/oauth/{urllib.parse.quote(_name(p.get('provider'),'provider'))}/authorize",
             _json_param(p, "definition") if p.get("definition") else {}),
         "connector_reauthorize": lambda: api(
-            "POST", f"/v1/oauth/connections/{urllib.parse.quote(str(p.get('id','')))}/reauthorize", {}),
+            "POST", f"/v1/oauth/connections/{_q(p.get('id',''))}/reauthorize", {}),
         "connector_fly_private": lambda: api("POST", "/v1/oauth/connections/fly",
                                              _json_param(p, "definition")),
         "connector_fly_replace_token": lambda: api(
-            "PUT", f"/v1/oauth/connections/{urllib.parse.quote(str(p.get('id','')))}/fly",
+            "PUT", f"/v1/oauth/connections/{_q(p.get('id',''))}/fly",
             _json_param(p, "definition")),
         # grants
         "grant_create": lambda: api("POST", "/v1/service-grants", _json_param(p, "definition")),
         "grant_update": lambda: api(
             "PUT", f"/v1/service-grants/{urllib.parse.quote(_name(p.get('service'),'service'))}/"
-                   f"{urllib.parse.quote(str(p.get('id','')))}", _json_param(p, "definition")),
+                   f"{_q(p.get('id',''))}", _json_param(p, "definition")),
         "grant_get": lambda: api(
             "GET", f"/v1/service-grants/{urllib.parse.quote(_name(p.get('service'),'service'))}/"
-                   f"{urllib.parse.quote(str(p.get('id','')))}"),
+                   f"{_q(p.get('id',''))}"),
         # tokens (mint/attenuate return a value shown once by the UI, never stored)
         "token_mint": lambda: _mint(p, attenuate=False),
         "token_attenuate": lambda: _mint(p, attenuate=True),
@@ -436,12 +476,12 @@ def action(name, params=None):
             "PUT", sprite_path("/policy/network"), {"rules": _json_param(p, "rules")})),
         "network_remove": ("REMOVE", lambda: api("DELETE", sprite_path("/policy/network"))),
         "connector_delete": ("DELETE", lambda: api(
-            "DELETE", f"/v1/oauth/connections/{urllib.parse.quote(str(p.get('id','')))}")),
+            "DELETE", f"/v1/oauth/connections/{_q(p.get('id',''))}")),
         "grant_delete": ("DELETE", lambda: api(
             "DELETE", f"/v1/service-grants/{urllib.parse.quote(_name(p.get('service'),'service'))}/"
-                      f"{urllib.parse.quote(str(p.get('id','')))}")),
+                      f"{_q(p.get('id',''))}")),
         "token_revoke": ("REVOKE", lambda: api(
-            "DELETE", f"/v1/tokens/{urllib.parse.quote(str(p.get('id','')))}")),
+            "DELETE", f"/v1/tokens/{_q(p.get('id',''))}")),
         "ssh_revoke": ("REVOKE", lambda: api(
             "POST", "/v1/ssh-keys/revoke", {"fingerprint": str(p.get("fingerprint", ""))})),
     }
@@ -534,3 +574,125 @@ def _mint(p, attenuate):
             raise FlyError(e.code, {"message": "mint refused"})
     return {"minted": True, "show_once": d.get("token") or d.get("data", {}).get("token"),
             "id": d.get("id"), "note": "Copy it now. It is not stored or shown again."}
+
+
+# --- Agent Plan usage + deploy targets (builder) ---
+_usage_cache = {"ts": 0.0, "sprites": None, "machines": None}
+
+
+def fly_api_token():
+    return (os.environ.get("FLY_API_TOKEN")
+            or os.environ.get("FLY_ACCESS_TOKEN") or "")
+
+
+def _machines_api(method, path, body=None, timeout=25):
+    tok = fly_api_token()
+    if not tok:
+        raise FlyError(503, {"message": "FLY_API_TOKEN not set on the Sprite; "
+                                        "Machines/Postgres deploy is locked"})
+    req = urllib.request.Request(
+        "https://api.machines.dev/v1" + path, method=method,
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={"Authorization": f"Bearer {tok}",
+                 "Content-Type": "application/json",
+                 "User-Agent": "SpriteOps-FlyControl"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read()
+            return json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as e:
+        raise FlyError(e.code, {"message": e.read()[:300].decode(
+            "utf-8", "replace")})
+
+
+def usage_counts():
+    """Real Sprite/Machine counts for Agent Plan caps (60s cache).
+
+    Unknown stays None so the builder blocks instead of assuming zero.
+    """
+    now = time.time()
+    if now - _usage_cache["ts"] < 600:
+        return {"sprites": _usage_cache["sprites"],
+                "machines": _usage_cache["machines"]}
+    sprites = machines = None
+    if configured():
+        try:
+            data = api("GET", "/v1/sprites?max_results=100", timeout=8)
+            rows = data.get("sprites") or data.get("data") or data
+            if isinstance(rows, list):
+                sprites = len(rows)
+        except Exception:
+            sprites = None
+    if fly_api_token():
+        try:
+            apps = _machines_api(
+                "GET", f"/apps?org_slug={urllib.parse.quote(ORG)}")
+            machines = 0
+            for app in (apps.get("apps") or []):
+                name = urllib.parse.quote(app.get("name", ""))
+                ms = _machines_api("GET", f"/apps/{name}/machines")
+                machines += len(ms if isinstance(ms, list) else [])
+        except Exception:
+            machines = None
+    _usage_cache.update(ts=now, sprites=sprites, machines=machines)
+    return {"sprites": sprites, "machines": machines}
+
+
+def deploy_machine(name, html_text):
+    """Create a Fly app + one Machine serving the built page.
+
+    Requires FLY_API_TOKEN (Machines API) and prepaid credit/budget
+    already checked by the builder. Never pays for credit itself.
+    """
+    import base64
+    app = _name(name, "app name").lower()[:40]
+    _machines_api("POST", "/apps", {"app_name": app, "org_slug": ORG})
+    b64 = base64.b64encode(html_text.encode()).decode()
+    script = (f"mkdir -p /srv && echo {b64} | base64 -d > /srv/index.html "
+              "&& cd /srv && python3 -m http.server 8080")
+    machine = _machines_api("POST", f"/apps/{app}/machines", {
+        "name": app, "region": os.environ.get("FLY_REGION", "iad"),
+        "config": {
+            "image": "python:3.12-alpine",
+            "init": {"cmd": ["sh", "-c", script]},
+            "services": [{"protocol": "tcp", "internal_port": 8080,
+                          "ports": [{"port": 443,
+                                     "handlers": ["tls", "http"]},
+                                    {"port": 80,
+                                     "handlers": ["http"]}]}],
+            "auto_destroy": False,
+            "restart": {"policy": "on-failure"},
+        }})
+    return {"app": app, "machine_id": machine.get("id"),
+            "url": f"https://{app}.fly.dev/"}
+
+
+def stop_machine(app, machine_id):
+    return _machines_api(
+        "POST",
+        f"/apps/{urllib.parse.quote(app)}/machines/"
+        f"{urllib.parse.quote(str(machine_id))}/stop", {})
+
+
+def fork_sprite(name):
+    """New Sprite forked from a fresh checkpoint of this one, so the
+    built files and http service come with it. Budget/caps are
+    checked by the builder before this is called."""
+    made = action("checkpoint_create",
+                  {"comment": f"SpriteOps build fork: {name}"})
+    cid = None
+    stack = [made]
+    while stack and not cid:
+        cur = stack.pop()
+        if isinstance(cur, dict):
+            if cur.get("id") and ("checkpoint" in str(cur.get("type", ""))
+                                  or "comment" in cur or cid is None):
+                cid = cur.get("id")
+            stack.extend(cur.values())
+        elif isinstance(cur, list):
+            stack.extend(cur)
+    params = {"name": _name(name, "sprite name")}
+    if cid:
+        params["id"] = cid
+    result = action("checkpoint_fork", params)
+    return {"sprite": name, "checkpoint_id": cid, "result": result}
