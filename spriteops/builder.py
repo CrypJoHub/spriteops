@@ -23,10 +23,26 @@ EST = {"sprite_hour": 0.02, "machine_hour": 0.01, "postgres_month": 4.0,
        "volume_gb_month": 0.15}
 
 
-def budget_usd():
+def operator_config():
+    """Non-secret operator settings on the Sprite disk (harness sprite /
+    checkpoint names, approved build budget). Env wins; the JSON file lets
+    the operator configure the clean harness without re-registering the
+    service (which would need every secret env value re-supplied)."""
     try:
-        return max(0.0, float(os.environ.get("SPRITEOPS_BUILD_BUDGET_USD", "0")))
-    except ValueError:
+        data = Path(os.environ.get("SPRITEOPS_DATA") or Path(__file__).resolve().parent.parent / "data")
+        cfg = json.loads((data / "sandbox-operator.json").read_text())
+        return cfg if isinstance(cfg, dict) else {}
+    except Exception:
+        return {}
+
+
+def budget_usd():
+    raw = os.environ.get("SPRITEOPS_BUILD_BUDGET_USD")
+    if raw is None:
+        raw = operator_config().get("build_budget_usd", 0)
+    try:
+        return max(0.0, float(raw))
+    except (TypeError, ValueError):
         return 0.0
 
 

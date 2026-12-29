@@ -615,7 +615,7 @@ def usage_counts():
     Unknown stays None so the builder blocks instead of assuming zero.
     """
     now = time.time()
-    if now - _usage_cache["ts"] < 600:
+    if now - _usage_cache["ts"] < 60:
         return {"sprites": _usage_cache["sprites"],
                 "machines": _usage_cache["machines"]}
     sprites = machines = None

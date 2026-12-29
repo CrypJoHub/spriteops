@@ -263,13 +263,15 @@ def estimate(count, ttl_minutes):
 
 
 def harness_config():
+    op = _builder.operator_config()
     return {
         "transport": os.environ.get("SPRITEOPS_SANDBOX_TRANSPORT",
                                     "sprite-fork"),
-        "harness_sprite": os.environ.get("SPRITEOPS_SANDBOX_HARNESS_SPRITE",
-                                         ""),
+        "harness_sprite": os.environ.get("SPRITEOPS_SANDBOX_HARNESS_SPRITE")
+        or str(op.get("harness_sprite") or ""),
         "harness_checkpoint": os.environ.get(
-            "SPRITEOPS_SANDBOX_HARNESS_CHECKPOINT", ""),
+            "SPRITEOPS_SANDBOX_HARNESS_CHECKPOINT")
+        or str(op.get("harness_checkpoint") or ""),
         "machine_image": os.environ.get("SPRITEOPS_SANDBOX_MACHINE_IMAGE",
                                         ""),
         "fly_token_configured": _fly.configured(),
@@ -424,11 +426,20 @@ class FlyTransport:
         events = _fly.exec_sprite(
             sprite, ["/usr/local/bin/spriteops-harness", verb], env=env,
             timeout_ms=600000)
+        seen = set()
         for ev in events:
             line = ev.get("line") or ev.get("stdout") or ev.get("stderr") \
                 or ev.get("data") or ""
             if isinstance(line, str) and line.strip():
-                for part in line.splitlines():
+                parts = [q for q in line.splitlines() if q.strip()]
+                # Exec API streams lines then repeats them in a final
+                # stdout blob; drop exact repeats.
+                if parts and all(q in seen for q in parts):
+                    continue
+                for part in parts:
+                    if part in seen and len(parts) > 1:
+                        continue
+                    seen.add(part)
                     yield {"type": "log", "line": part}
             if ev.get("exit_code") not in (None, 0):
                 yield {"type": "error",
@@ -975,6 +986,7 @@ def payload(actor, run_id=None):
                 if run.get("expires_at") else run["ttl_minutes"] * 60
             a["budget_share_usd"] = round(
                 run["budget_usd"] / max(1, run["count"]), 2)
+        run["estimate_usd"] = run.get("est_cost_usd")
         run["agents"] = agents
         run["audit"] = audit
         out["runs"].append(run)
