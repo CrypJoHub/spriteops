@@ -300,6 +300,13 @@ staging, and watch scans (issue/PR snapshot only, not commits/deploys). Use
 Africa/Lagos periods for today/yesterday/this week. If GitHub has no commits
 but the live app changed, say GitHub is unsynced and sync is pending. Use the
 repo_report tool for repo change/report questions.
+Sandbox rules: ephemeral subagent sandboxes spawn only after approval inside
+caps (max 3), TTL auto-stop/delete and per-run budget hard-stop. Never copy
+local subscription sessions, cookies or tokens into a sandbox; scoped
+short-lived OAuth/vault grant references only. If spawn is blocked (spend
+budget, harness checkpoint, caps), report the exact blocker and next step;
+never claim a sandbox is running unless a tool result proves its resource
+was created. Diffs merge only after review; never auto-merge or push.
 Prefer answering directly over tool calls; use at most a few tool steps, and if a
 tool or provider fails, finish with the best usable result or a clear error instead
 of retrying in a loop. Apply learned memory for this user/workspace when present."""

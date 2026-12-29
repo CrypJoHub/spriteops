@@ -4,7 +4,7 @@ import urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
-from . import core, flycontrol, tts, workos_auth, workspace
+from . import core, flycontrol, sandboxes, tts, workos_auth, workspace
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 
@@ -159,7 +159,23 @@ class H(BaseHTTPRequestHandler):
             role = "member"
         else:
             role = "anonymous"
-        return {"role": role, "github": gh, "workos": w}
+        ws_id = ws_role = None
+        if w:
+            try:
+                _ws, ws_role = workspace.ensure_workspace(w)
+                ws_id = _ws["id"] if _ws else None
+            except Exception:
+                ws_id = ws_role = None
+        scope = ws_id or (("gh:" + str(gh.get("login") or "")) if gh else None)
+        if role == "owner" and not scope:
+            scope = "owner"
+        return {"role": role, "github": gh, "workos": w,
+                "workspace_id": ws_id, "workspace_role": ws_role,
+                "scope": scope,
+                "actor_id": (w or {}).get("id") or (gh or {}).get("login") or "",
+                "email": (w or {}).get("email") or "",
+                "github_login": (gh or {}).get("login") or "",
+                "github_connected": bool(gh and gh.get("token"))}
     def _deny(self, actor, need):
         if need == "owner":
             msg = ("Owner-only action. Connect the owner GitHub account; "
@@ -254,6 +270,10 @@ class H(BaseHTTPRequestHandler):
                     w, (qs.get("workspace_id") or [None])[0]))
             except PermissionError as e:
                 return self._send(403, {"error": str(e)})
+        if path == "/api/sandboxes":
+            # Anonymous: capability/blockers only, no runs. Signed-in:
+            # own/workspace runs. Reaping happens inside payload().
+            return self._send(200, sandboxes.payload(self._actor()))
         if path == "/api/repos":
             # Per-user only: never fall back to the org owner's connector,
             # or every visitor would see the owner's repo list.
@@ -475,16 +495,25 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, core.draft_patch(body.get("title", "patch"),
                                                         body.get("before", ""), body.get("after", "")))
             if path == "/api/ask":
-                scope = None
-                if actor["workos"]:
-                    _ws, _r = workspace.ensure_workspace(actor["workos"])
-                    scope = _ws["id"] if _ws else None
-                elif actor["github"]:
-                    scope = "gh:" + str(actor["github"].get("login") or "")
                 return self._send(200, core.ask(
                     body.get("question", ""), actor["github"],
                     body.get("history") or [], body.get("confidence"),
-                    actor_role=actor["role"], identity={"scope": scope}))
+                    actor_role=actor["role"],
+                    identity={k: actor.get(k) for k in
+                              ("scope", "workspace_id", "workspace_role",
+                               "actor_id", "email", "github_login",
+                               "github_connected")}))
+            if path == "/api/sandboxes":
+                if actor["role"] == "anonymous":
+                    return self._send(401, {"error": "Sign in with WorkOS "
+                        "or connect GitHub to request ephemeral sandboxes. "
+                        "Anonymous is read-only.", "role": "anonymous"})
+                try:
+                    return self._send(200, sandboxes.act(actor, body))
+                except PermissionError as e:
+                    return self._send(403, {"error": str(e)})
+                except ValueError as e:
+                    return self._send(400, {"error": str(e)})
             if path == "/api/workspace":
                 w = workos_auth.session_user(self._cookie(workos_auth.SESSION_COOKIE))
                 if not w:

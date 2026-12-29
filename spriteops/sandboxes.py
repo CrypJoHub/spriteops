@@ -1,0 +1,934 @@
+"""Ephemeral subagent sandboxes for SpriteOps.
+
+A coding task is planned into at most three parallel subagents. Each
+subagent is assigned its own ephemeral Fly Sprite (forked from a
+dedicated clean harness checkpoint, never from the parent Sprite, whose
+services/config hold owner secrets) or, when configured, a Fly Machine
+running the harness image. The harness runs inside the sandbox; the
+parent only orchestrates, streams logs/results back, collects diffs for
+review, and deletes the sandbox at TTL/budget hard-stop.
+
+Money guardrail: building this feature is not spend approval. Actual
+spawn requires the owner build budget (SPRITEOPS_BUILD_BUDGET_USD) to
+cover the estimate, Agent Plan caps to allow it, and a clean harness
+checkpoint to be configured. Otherwise the run lands in a real
+``blocked`` state with the exact reason and next step. Nothing is
+simulated as running, no payment is executed, and no local
+subscription session/cookie/token is ever copied into a sandbox:
+accounts are scoped, short-lived grant references only.
+"""
+import json, os, re, secrets, threading, time
+
+from . import builder as _builder, core, flycontrol as _fly, memory as _memory
+
+MAX_CONCURRENT = 3
+TTL_CHOICES = (15, 30, 60)
+BUDGET_CHOICES = (0.5, 1.0, 2.0)
+RATE_PER_HOUR = _builder.EST["sprite_hour"]
+ACTIVE = ("spawning", "running", "paused", "tests")
+TERMINAL = ("done", "failed", "blocked", "rejected", "deleted", "expired",
+            "awaiting_merge_review", "merge_approved")
+_REPO = re.compile(r"^[\w.-]+/[\w.-]+$")
+_SECRET = re.compile(
+    r"(password|passwd|secret|token|api[_ -]?key|private key|seed phrase|"
+    r"mnemonic|otp|verification code|bearer\s|cookie|session)", re.I)
+_SECRET_VALUE = re.compile(
+    r"\bfm2_[A-Za-z0-9_\-]{8,}|\bBearer\s+[A-Za-z0-9_\-\.]{12,}"
+    r"|\b(?:sk|ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_\-]{8,}")
+_RANK = {"viewer": 0, "member": 1, "admin": 2, "owner": 3}
+_lock = threading.Lock()
+_transport_override = None
+
+
+def redact(text):
+    return _SECRET_VALUE.sub("[redacted token]", str(text or ""))[:4000]
+
+
+def _clean_task(task):
+    task = re.sub(r"\s+", " ", str(task or "")).strip()
+    if not task:
+        raise ValueError("Describe the coding task for the subagents.")
+    if _SECRET.search(task) and re.search(
+            r"\b(use|copy|paste|share|send|put)\b.*\b(my|the)\b", task, re.I):
+        raise ValueError(
+            "Refusing: local subscription sessions, cookies and tokens are "
+            "never copied into a sandbox. Connect the account through "
+            "secure OAuth/vault instead; the sandbox gets a scoped, "
+            "short-lived grant reference only.")
+    return task[:1000]
+
+
+def _db():
+    c = core.db()
+    c.execute("PRAGMA busy_timeout=10000")
+    c.executescript("""
+    CREATE TABLE IF NOT EXISTS sandbox_runs(
+      id TEXT PRIMARY KEY, scope TEXT, workspace_id TEXT,
+      requested_by TEXT, task TEXT, repo TEXT, status TEXT,
+      count INTEGER, ttl_minutes INTEGER, budget_usd REAL,
+      est_cost_usd REAL, spent_usd REAL, blockers TEXT,
+      approved_by TEXT, created REAL, updated REAL, expires_at REAL,
+      started_at REAL, finished_at REAL);
+    CREATE TABLE IF NOT EXISTS sandbox_agents(
+      id TEXT PRIMARY KEY, run_id TEXT, idx INTEGER, name TEXT,
+      task TEXT, branch TEXT, status TEXT, resource_kind TEXT,
+      resource_name TEXT, checkpoint_id TEXT, account_state TEXT,
+      grant_ref TEXT, grant_expires REAL, spent_usd REAL,
+      diff TEXT, artifacts TEXT, error TEXT, attempts INTEGER,
+      created REAL, updated REAL);
+    CREATE TABLE IF NOT EXISTS sandbox_logs(
+      id INTEGER PRIMARY KEY, run_id TEXT, agent_id TEXT, ts REAL,
+      line TEXT);
+    CREATE TABLE IF NOT EXISTS sandbox_audit(
+      id INTEGER PRIMARY KEY, run_id TEXT, scope TEXT, actor TEXT,
+      action TEXT, detail TEXT, ts REAL);""")
+    return c
+
+
+def _audit(c, run_id, scope, actor, action, detail=""):
+    c.execute("INSERT INTO sandbox_audit(run_id,scope,actor,action,detail,ts)"
+              " VALUES(?,?,?,?,?,?)",
+              (run_id, scope, str(actor or "")[:120], action,
+               redact(detail)[:300], time.time()))
+
+
+def _log(run_id, agent_id, line):
+    line = redact(line).strip()
+    if not line:
+        return
+    c = _db()
+    c.execute("INSERT INTO sandbox_logs(run_id,agent_id,ts,line) VALUES(?,?,?,?)",
+              (run_id, agent_id, time.time(), line[:1000]))
+    c.execute("DELETE FROM sandbox_logs WHERE run_id=? AND id NOT IN"
+              " (SELECT id FROM sandbox_logs WHERE run_id=? ORDER BY id DESC"
+              "  LIMIT 600)", (run_id, run_id))
+    c.commit(); c.close()
+
+
+# --- actor context -------------------------------------------------------
+# actor: {role: anonymous|member|owner (global), workspace_id,
+#         workspace_role, scope, actor_id, email, github_login,
+#         github_connected}
+def _ws_role(actor):
+    if actor.get("role") == "owner":
+        return "owner"
+    return actor.get("workspace_role") or (
+        "member" if actor.get("role") == "member" else None)
+
+
+def _can_approve(actor):
+    return _RANK.get(_ws_role(actor), -1) >= _RANK["admin"]
+
+
+def _visible(actor, run):
+    if actor.get("role") == "owner":
+        return True
+    if not actor.get("scope"):
+        return False
+    if run["scope"] == actor["scope"]:
+        return True
+    # Workspace admins/owners see their workspace's runs.
+    return bool(actor.get("workspace_id")
+                and run.get("workspace_id") == actor["workspace_id"]
+                and _can_approve(actor))
+
+
+def _get_run(actor, run_id, write=False):
+    c = _db()
+    row = c.execute("SELECT * FROM sandbox_runs WHERE id=?",
+                    (str(run_id or ""),)).fetchone()
+    c.close()
+    if not row:
+        raise ValueError("Sandbox run not found.")
+    run = dict(row)
+    if not _visible(actor, run):
+        raise PermissionError("That sandbox run is not in your workspace.")
+    if write and _RANK.get(_ws_role(actor), -1) < _RANK["member"]:
+        raise PermissionError(
+            "Viewers can request sandboxes and read results; controlling "
+            "them needs member role or above.")
+    return run
+
+
+# --- planning ------------------------------------------------------------
+def split_task(task, count):
+    """Deterministic split into parallel subagent assignments."""
+    task = _clean_task(task)
+    parts = [p.strip(" .") for p in re.split(r";|\n|,\s+(?=[a-z])", task)
+             if len(p.strip()) > 8]
+    # "fix X, tighten Y, document Z" style lists split cleanly above;
+    # otherwise derive implement/test/review slices of the one task.
+    if len(parts) >= 2:
+        chosen = parts[:count]
+        while len(chosen) < count:
+            chosen.append(f"Review and test: {task}")
+    else:
+        roles = [f"Implement: {task}",
+                 f"Write/run tests for: {task}",
+                 f"Review diff and document: {task}"]
+        chosen = roles[:count]
+    labels = ["API fix", "UI polish", "Docs"]
+    out = []
+    for i, part in enumerate(chosen):
+        low = part.lower()
+        label = ("Docs" if re.search(r"\b(doc|readme|document)", low)
+                 else "UI polish" if re.search(
+                     r"\b(ui|mobile|nav|css|design|spacing|page)", low)
+                 else "Tests" if re.search(r"\b(test|repro|verify)", low)
+                 else labels[i] if i < len(labels) else "Task")
+        slug = _builder.slugify(part)[:28] or f"task-{i+1}"
+        out.append({"name": f"Sandbox {'ABC'[i]} · {label}",
+                    "task": part[:300], "branch": f"sbx/{slug}"})
+    return out
+
+
+def estimate(count, ttl_minutes):
+    return round(RATE_PER_HOUR * count * ttl_minutes / 60.0, 4)
+
+
+def harness_config():
+    return {
+        "transport": os.environ.get("SPRITEOPS_SANDBOX_TRANSPORT",
+                                    "sprite-fork"),
+        "harness_sprite": os.environ.get("SPRITEOPS_SANDBOX_HARNESS_SPRITE",
+                                         ""),
+        "harness_checkpoint": os.environ.get(
+            "SPRITEOPS_SANDBOX_HARNESS_CHECKPOINT", ""),
+        "machine_image": os.environ.get("SPRITEOPS_SANDBOX_MACHINE_IMAGE",
+                                        ""),
+        "fly_token_configured": _fly.configured(),
+        "fly_api_token_configured": bool(_fly.fly_api_token()),
+        "build_budget_usd": _builder.budget_usd(),
+    }
+
+
+def blockers_for(count, ttl_minutes, budget_usd, usage=None):
+    """Exact reasons an actual paid spawn cannot proceed right now."""
+    cfg = harness_config()
+    est = estimate(count, ttl_minutes)
+    out = []
+    if est > budget_usd:
+        out.append(f"estimate ${est:.2f} exceeds this run's budget cap "
+                   f"${budget_usd:.2f}")
+    if _builder.budget_usd() < est:
+        out.append(
+            f"spend approval needed: owner build budget is "
+            f"${_builder.budget_usd():.2f}, estimate is ${est:.2f}. "
+            "Sethman approved building the feature, not spending. Next "
+            "step: owner explicitly approves the spend and sets "
+            "SPRITEOPS_BUILD_BUDGET_USD to at least the estimate, with "
+            "prepaid credit covering it (keeping the $1 reserve).")
+    if cfg["transport"] == "machine":
+        if not cfg["fly_api_token_configured"]:
+            out.append("FLY_API_TOKEN is not set on the Sprite, so the "
+                       "Machines API path is locked")
+        if not cfg["machine_image"]:
+            out.append("SPRITEOPS_SANDBOX_MACHINE_IMAGE is not configured "
+                       "(harness image for Machine sandboxes)")
+    else:
+        if not cfg["fly_token_configured"]:
+            out.append("scoped Fly Sprites token is not configured on "
+                       "the Sprite (FLY_SPRITES_TOKEN)")
+        if not cfg["harness_sprite"] or not cfg["harness_checkpoint"]:
+            out.append(
+                "clean harness checkpoint not configured: set "
+                "SPRITEOPS_SANDBOX_HARNESS_SPRITE and "
+                "SPRITEOPS_SANDBOX_HARNESS_CHECKPOINT to a dedicated "
+                "harness Sprite/checkpoint. Sandboxes never fork the "
+                "parent SpriteOps Sprite, because a fork copies its "
+                "services/config and could carry owner secrets.")
+    usage = usage if usage is not None else _safe_usage()
+    sprites = usage.get("sprites")
+    if sprites is None:
+        if cfg["transport"] != "machine":
+            out.append("current Sprite count is unknown (Sprites API not "
+                       "readable); not assuming zero against the "
+                       f"{MAX_CONCURRENT}-sandbox cap")
+    elif sprites + count > _builder.AGENT_PLAN["max_sprites"]:
+        out.append(f"Agent Plan cap: {sprites} Sprites exist, spawning "
+                   f"{count} would exceed max "
+                   f"{_builder.AGENT_PLAN['max_sprites']}")
+    credit = usage.get("credit_usd")
+    if credit is not None and est > max(0.0, credit - 1.0):
+        out.append("prepaid credit too low (keeping $1 reserve); top-up "
+                   "needs owner payment approval outside the agent")
+    return out
+
+
+def _safe_usage():
+    try:
+        counts = _fly.usage_counts()
+    except Exception:
+        counts = {"sprites": None, "machines": None}
+    credit = None
+    try:
+        if os.environ.get("SPRITEOPS_CREDIT_USD"):
+            credit = float(os.environ["SPRITEOPS_CREDIT_USD"])
+    except ValueError:
+        credit = None
+    return {**counts, "credit_usd": credit}
+
+
+def capability(actor=None):
+    cfg = harness_config()
+    blockers = blockers_for(1, 15, 0.5)
+    return {
+        "max_concurrent": MAX_CONCURRENT, "ttl_choices": list(TTL_CHOICES),
+        "budget_choices": list(BUDGET_CHOICES),
+        "rate_per_sandbox_hour_usd": RATE_PER_HOUR,
+        "transport": cfg["transport"],
+        "harness_configured": bool(cfg["harness_sprite"]
+                                   and cfg["harness_checkpoint"])
+        or bool(cfg["machine_image"]),
+        "build_budget_usd": cfg["build_budget_usd"],
+        "spawn_blockers": blockers,
+        "subscription_rule": ("Scoped short-lived OAuth/vault grant "
+                              "references only; local sessions/cookies "
+                              "are never copied into a sandbox."),
+        "role": (actor or {}).get("role") or "anonymous",
+        "workspace_role": _ws_role(actor or {}),
+        "can_approve": _can_approve(actor or {}),
+    }
+
+
+# --- transport -----------------------------------------------------------
+class Blocked(RuntimeError):
+    pass
+
+
+class FlyTransport:
+    """Real Fly transport. Only reached after approval + budget/caps."""
+
+    def spawn(self, run, agent):
+        cfg = harness_config()
+        grant = agent.get("grant_ref") or ""
+        env = {
+            "SPRITEOPS_SANDBOX_RUN": run["id"],
+            "SPRITEOPS_SANDBOX_AGENT": agent["id"],
+            "SPRITEOPS_TASK": agent["task"],
+            "SPRITEOPS_REPO": run["repo"],
+            "SPRITEOPS_BRANCH": agent["branch"],
+            "SPRITEOPS_TTL_MINUTES": str(run["ttl_minutes"]),
+            "SPRITEOPS_BUDGET_USD": str(run["budget_usd"]),
+            # Reference only: the harness exchanges it through the
+            # connector gateway; no token/session value is sent.
+            "SPRITEOPS_GRANT_REF": grant,
+        }
+        if cfg["transport"] == "machine":
+            made = _fly.deploy_sandbox_machine(agent["resource_name"],
+                                               cfg["machine_image"], env)
+            yield {"type": "resource", "kind": "machine",
+                   "name": made["app"], "detail": made}
+            yield {"type": "log",
+                   "line": "Machine sandbox created; harness inside "
+                           "streams results to the parent"}
+            return
+        if not cfg["harness_sprite"] or not cfg["harness_checkpoint"]:
+            raise Blocked("clean harness checkpoint not configured")
+        # Fork the dedicated clean harness checkpoint with an ephemeral
+        # disk. Never fork the parent: services/config would copy over.
+        result = _fly.action("checkpoint_fork", {
+            "sprite": cfg["harness_sprite"], "id": cfg["harness_checkpoint"],
+            "name": agent["resource_name"], "ephemeral": True})
+        yield {"type": "resource", "kind": "sprite",
+               "name": agent["resource_name"],
+               "checkpoint_id": cfg["harness_checkpoint"],
+               "detail": _fly.redact(result)}
+        yield {"type": "log",
+               "line": f"forked clean harness checkpoint "
+                       f"{cfg['harness_checkpoint']} → ephemeral Sprite "
+                       f"{agent['resource_name']}"}
+        yield from self._exec(agent["resource_name"], "run", env)
+
+    def _exec(self, sprite, verb, env):
+        events = _fly.exec_sprite(
+            sprite, ["/usr/local/bin/spriteops-harness", verb], env=env,
+            timeout_ms=600000)
+        for ev in events:
+            line = ev.get("line") or ev.get("stdout") or ev.get("stderr") \
+                or ev.get("data") or ""
+            if isinstance(line, str) and line.strip():
+                for part in line.splitlines():
+                    yield {"type": "log", "line": part}
+            if ev.get("exit_code") not in (None, 0):
+                yield {"type": "error",
+                       "line": f"harness exited {ev.get('exit_code')}"}
+
+    def pause(self, agent):
+        if agent["resource_kind"] == "machine":
+            return _fly.stop_machine(agent["resource_name"],
+                                     agent.get("machine_id"))
+        return _fly.action("stop", {"sprite": agent["resource_name"]})
+
+    def resume(self, agent):
+        if agent["resource_kind"] == "machine":
+            raise Blocked("Machine sandboxes cannot resume; retry spawns "
+                          "the harness again in the same run")
+        return _fly.action("start", {"sprite": agent["resource_name"]})
+
+    def stop_delete(self, agent):
+        if not agent.get("resource_name"):
+            return {"deleted": False, "note": "no resource was created"}
+        if agent["resource_kind"] == "machine":
+            return _fly.delete_machine_app(agent["resource_name"])
+        try:
+            _fly.action("stop", {"sprite": agent["resource_name"]})
+        except Exception:
+            pass
+        return _fly.action("sprite_delete",
+                           {"sprite": agent["resource_name"],
+                            "confirm": agent["resource_name"]})
+
+    def retry(self, run, agent):
+        env = {"SPRITEOPS_SANDBOX_RUN": run["id"],
+               "SPRITEOPS_SANDBOX_AGENT": agent["id"],
+               "SPRITEOPS_TASK": agent["task"],
+               "SPRITEOPS_REPO": run["repo"],
+               "SPRITEOPS_BRANCH": agent["branch"],
+               "SPRITEOPS_GRANT_REF": agent.get("grant_ref") or ""}
+        yield from self._exec(agent["resource_name"], "run", env)
+
+    def collect(self, run, agent):
+        env = {"SPRITEOPS_SANDBOX_RUN": run["id"],
+               "SPRITEOPS_SANDBOX_AGENT": agent["id"],
+               "SPRITEOPS_REPO": run["repo"],
+               "SPRITEOPS_BRANCH": agent["branch"]}
+        yield from self._exec(agent["resource_name"], "collect", env)
+
+
+def transport():
+    return _transport_override or FlyTransport()
+
+
+def set_transport_for_tests(obj):
+    global _transport_override
+    _transport_override = obj
+
+
+# --- run lifecycle -------------------------------------------------------
+def _account_state(actor):
+    if actor.get("github_connected"):
+        return (f"GitHub @{actor.get('github_login') or 'connected'} · "
+                "scoped OAuth grant reference, expires with the sandbox")
+    if actor.get("workspace_id"):
+        return ("WorkOS workspace scope · no GitHub connected, public "
+                "repo read-only; push/PR blocked until GitHub connects")
+    return "No account connected · public repo read-only"
+
+
+def create_plan(actor, task, repo="CrypJoHub/spriteops", count=3,
+                ttl_minutes=30, budget_usd=1.0):
+    if actor.get("role") == "anonymous" or not actor.get("scope"):
+        raise PermissionError(
+            "Anonymous is read-only. Sign in with WorkOS (your workspace) "
+            "or connect GitHub to request ephemeral sandboxes.")
+    task = _clean_task(task)
+    repo = str(repo or "CrypJoHub/spriteops").strip()
+    if not _REPO.match(repo):
+        raise ValueError("Repo must be owner/name.")
+    count = max(1, min(MAX_CONCURRENT, int(count or 3)))
+    ttl_minutes = int(ttl_minutes or 30)
+    if ttl_minutes not in TTL_CHOICES:
+        raise ValueError("TTL must be 15, 30 or 60 minutes.")
+    budget_usd = float(budget_usd or 1.0)
+    if budget_usd not in BUDGET_CHOICES:
+        raise ValueError("Budget cap must be $0.50, $1.00 or $2.00.")
+    assignments = split_task(task, count)
+    est = estimate(count, ttl_minutes)
+    status = "planned" if _can_approve(actor) else "pending_approval"
+    run_id = "sbx_" + secrets.token_urlsafe(9)
+    now = time.time()
+    blockers = blockers_for(count, ttl_minutes, budget_usd)
+    c = _db()
+    c.execute("INSERT INTO sandbox_runs VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,"
+              "?,?,?,?,?,?)",
+              (run_id, actor["scope"], actor.get("workspace_id"),
+               actor.get("actor_id") or actor.get("email")
+               or actor.get("github_login") or "", task, repo, status,
+               count, ttl_minutes, budget_usd, est, 0.0,
+               json.dumps(blockers), None, now, now, None, None, None))
+    for i, a in enumerate(assignments):
+        agent_id = f"{run_id}-{chr(97+i)}"
+        grant = "grant_" + secrets.token_urlsafe(12) \
+            if actor.get("github_connected") or actor.get("workspace_id") \
+            else ""
+        c.execute("INSERT INTO sandbox_agents VALUES(?,?,?,?,?,?,?,?,?,"
+                  "?,?,?,?,?,?,?,?,?,?,?)",
+                  (agent_id, run_id, i, a["name"], a["task"], a["branch"],
+                   "queued", "", f"sbx-{run_id[4:12].lower()}-{chr(97+i)}",
+                   "", _account_state(actor), grant, None, 0.0, "",
+                   "[]", "", 0, now, now))
+    _audit(c, run_id, actor["scope"], actor.get("actor_id"), "plan.created",
+           f"{count} subagents, TTL {ttl_minutes}m, budget ${budget_usd:.2f}, "
+           f"status {status}")
+    c.commit(); c.close()
+    core.log_activity("sandbox-plan",
+                      f"{run_id}: {count} subagents planned ({status})",
+                      "blocked" if blockers else "done")
+    return payload(actor, run_id)
+
+
+def _set_run(run_id, **fields):
+    fields["updated"] = time.time()
+    cols = ", ".join(f"{k}=?" for k in fields)
+    c = _db()
+    c.execute(f"UPDATE sandbox_runs SET {cols} WHERE id=?",
+              (*fields.values(), run_id))
+    c.commit(); c.close()
+
+
+def _set_agent(agent_id, **fields):
+    fields["updated"] = time.time()
+    cols = ", ".join(f"{k}=?" for k in fields)
+    c = _db()
+    c.execute(f"UPDATE sandbox_agents SET {cols} WHERE id=?",
+              (*fields.values(), agent_id))
+    c.commit(); c.close()
+
+
+def _agents(run_id):
+    c = _db()
+    rows = [dict(r) for r in c.execute(
+        "SELECT * FROM sandbox_agents WHERE run_id=? ORDER BY idx",
+        (run_id,)).fetchall()]
+    c.close()
+    return rows
+
+
+def _run_agent(run, agent, retry=False):
+    """Background worker: spawn/retry one sandbox, stream logs/results."""
+    run_id, agent_id = run["id"], agent["id"]
+    _set_agent(agent_id, status="spawning" if not retry else "running",
+               attempts=(agent.get("attempts") or 0) + 1, error="")
+    _log(run_id, agent_id,
+         "parent: retry approved, same sandbox" if retry else
+         "parent: approval recorded, spawning ephemeral sandbox")
+    diff, artifacts, failed = agent.get("diff") or "", [], ""
+    try:
+        events = transport().retry(run, agent) if retry \
+            else transport().spawn(run, agent)
+        for ev in events:
+            if not isinstance(ev, dict):
+                continue
+            if ev.get("type") == "resource":
+                _set_agent(agent_id, resource_kind=ev.get("kind") or "",
+                           resource_name=ev.get("name")
+                           or agent["resource_name"],
+                           checkpoint_id=ev.get("checkpoint_id") or "",
+                           status="running")
+                _log(run_id, agent_id,
+                     f"resource ready: {ev.get('kind')} {ev.get('name')}")
+            elif ev.get("type") == "log":
+                line = str(ev.get("line") or "")
+                if line.startswith("SPRITEOPS_RESULT "):
+                    try:
+                        res = json.loads(line[len("SPRITEOPS_RESULT "):])
+                        diff = redact(res.get("diff") or diff)
+                        artifacts = res.get("artifacts") or artifacts
+                        if res.get("summary"):
+                            _log(run_id, agent_id, res["summary"])
+                        continue
+                    except Exception:
+                        pass
+                _log(run_id, agent_id, line)
+                if re.search(r"\btests?\b.*\b(fail|failed)\b", line, re.I):
+                    _set_agent(agent_id, status="failed",
+                               error=redact(line)[:300])
+            elif ev.get("type") == "result":
+                diff = redact(ev.get("diff") or diff)
+                artifacts = ev.get("artifacts") or artifacts
+                if ev.get("summary"):
+                    _log(run_id, agent_id, ev["summary"])
+            elif ev.get("type") == "error":
+                failed = redact(ev.get("line") or "harness error")[:300]
+                _log(run_id, agent_id, failed)
+    except Exception as e:
+        failed = redact(str(e))[:300]
+        _log(run_id, agent_id, f"spawn failed: {failed}")
+    c = _db()
+    cur = c.execute("SELECT status FROM sandbox_agents WHERE id=?",
+                    (agent_id,)).fetchone()
+    c.close()
+    if cur and cur["status"] in ("deleted", "paused"):
+        return
+    if failed or (cur and cur["status"] == "failed"):
+        _set_agent(agent_id, status="failed", error=failed or agent.get("error") or "",
+                   diff=diff, artifacts=json.dumps(artifacts)[:4000])
+        _log(run_id, agent_id,
+             "parent: failure streamed back, awaiting retry decision")
+    else:
+        _set_agent(agent_id, status="done", diff=diff,
+                   artifacts=json.dumps(artifacts)[:4000], error="")
+        _log(run_id, agent_id,
+             "result streamed to parent · diff + artifacts ready for review")
+    _refresh_run_status(run_id)
+
+
+def _refresh_run_status(run_id):
+    agents = _agents(run_id)
+    if not agents:
+        return
+    statuses = [a["status"] for a in agents]
+    c = _db()
+    run = dict(c.execute("SELECT * FROM sandbox_runs WHERE id=?",
+                         (run_id,)).fetchone())
+    c.close()
+    if run["status"] in ("blocked", "rejected", "deleted", "expired",
+                         "merge_approved"):
+        return
+    if all(s in ("done", "deleted") for s in statuses):
+        status = "awaiting_merge_review" if any(
+            a["status"] == "done" for a in agents) else "deleted"
+        _set_run(run_id, status=status, finished_at=time.time())
+        _remember_lesson(run, "completed; diffs await merge review")
+    elif any(s == "failed" for s in statuses) and not any(
+            s in ACTIVE for s in statuses):
+        _set_run(run_id, status="failed", finished_at=time.time())
+        _remember_lesson(run, "a sandbox failed; retry in the same "
+                              "sandbox before respawning")
+    elif any(s in ACTIVE for s in statuses):
+        # Conditional: a stale refresh must never overwrite a terminal
+        # status written by a sibling thread that finished last.
+        c = _db()
+        c.execute("UPDATE sandbox_runs SET status='running', updated=? "
+                  "WHERE id=? AND status IN ('planned','running')",
+                  (time.time(), run_id))
+        c.commit(); c.close()
+
+
+def _remember_lesson(run, outcome):
+    scope = run.get("workspace_id") or run.get("scope")
+    if scope and not str(scope).startswith("owner"):
+        _memory.remember(
+            scope, f"lesson.sandbox.{run['id'][-6:]}",
+            f"Sandbox run {run['id']} ({run['repo']}): {outcome}. "
+            "Caps/TTL/budget hard-stops held; merge only after review.",
+            "lesson")
+
+
+def approve(actor, run_id):
+    run = _get_run(actor, run_id)
+    if not _can_approve(actor):
+        raise PermissionError(
+            "Viewer/member requests need workspace admin/owner approval "
+            "before anything spins up.")
+    if run["status"] not in ("planned", "pending_approval", "blocked"):
+        raise ValueError(f"Run is {run['status']}; nothing to approve.")
+    blockers = blockers_for(run["count"], run["ttl_minutes"],
+                            run["budget_usd"])
+    now = time.time()
+    c = _db()
+    _audit(c, run_id, run["scope"], actor.get("actor_id"),
+           "plan.approved", "blocked: " + "; ".join(blockers)
+           if blockers else "spawning")
+    c.commit(); c.close()
+    if blockers:
+        _set_run(run_id, status="blocked", blockers=json.dumps(blockers),
+                 approved_by=actor.get("actor_id") or "", finished_at=now)
+        for a in _agents(run_id):
+            _set_agent(a["id"], status="blocked",
+                       error="; ".join(blockers)[:500])
+            _log(run_id, a["id"],
+                 "blocked before spawn: " + "; ".join(blockers))
+        core.log_activity("sandbox-blocked",
+                          f"{run_id}: {blockers[0]}", "blocked")
+        return payload(actor, run_id)
+    expires = now + run["ttl_minutes"] * 60
+    _set_run(run_id, status="running", blockers="[]",
+             approved_by=actor.get("actor_id") or "", started_at=now,
+             expires_at=expires, finished_at=None)
+    for a in _agents(run_id):
+        _set_agent(a["id"], status="spawning",
+                   grant_expires=expires if a.get("grant_ref") else None)
+        threading.Thread(target=_run_agent, args=(run, a),
+                         daemon=True).start()
+    return payload(actor, run_id)
+
+
+def reject(actor, run_id):
+    run = _get_run(actor, run_id)
+    if not _can_approve(actor):
+        raise PermissionError("Rejecting a sandbox plan needs admin/owner.")
+    if run["status"] not in ("planned", "pending_approval", "blocked"):
+        raise ValueError(f"Run is {run['status']}; cannot reject now.")
+    _set_run(run_id, status="rejected", finished_at=time.time())
+    for a in _agents(run_id):
+        _set_agent(a["id"], status="rejected")
+    return payload(actor, run_id)
+
+
+def _agent_for(actor, run_id, agent_id):
+    run = _get_run(actor, run_id, write=True)
+    agents = _agents(run_id)
+    agent = next((a for a in agents if a["id"] == agent_id), None)
+    if not agent:
+        raise ValueError("Sandbox agent not found in this run.")
+    return run, agent
+
+
+def pause(actor, run_id, agent_id):
+    run, agent = _agent_for(actor, run_id, agent_id)
+    if agent["status"] not in ACTIVE:
+        raise ValueError(f"Sandbox is {agent['status']}; cannot pause.")
+    if agent.get("resource_kind"):
+        transport().pause(agent)
+    _set_agent(agent_id, status="paused")
+    _log(run_id, agent_id, "paused by user; TTL clock keeps running")
+    return payload(actor, run_id)
+
+
+def resume(actor, run_id, agent_id):
+    run, agent = _agent_for(actor, run_id, agent_id)
+    if agent["status"] != "paused":
+        raise ValueError(f"Sandbox is {agent['status']}; cannot resume.")
+    if agent.get("resource_kind"):
+        transport().resume(agent)
+    _set_agent(agent_id, status="running")
+    _log(run_id, agent_id, "resumed by user")
+    _refresh_run_status(run_id)
+    return payload(actor, run_id)
+
+
+def stop_delete(actor, run_id, agent_id=None):
+    run = _get_run(actor, run_id, write=True)
+    targets = _agents(run_id) if not agent_id else [
+        _agent_for(actor, run_id, agent_id)[1]]
+    for agent in targets:
+        if agent["status"] == "deleted":
+            continue
+        note = "no resource was created; nothing to delete"
+        if agent.get("resource_kind"):
+            transport().stop_delete(agent)
+            note = (f"{agent['resource_kind']} {agent['resource_name']} "
+                    "stopped and deleted, disk wiped, grant revoked")
+        _set_agent(agent["id"], status="deleted", grant_ref="",
+                   grant_expires=None)
+        _log(run_id, agent["id"], note)
+    if all(a["status"] == "deleted" for a in _agents(run_id)):
+        _set_run(run_id, status="deleted", finished_at=time.time())
+    else:
+        _refresh_run_status(run_id)
+    return payload(actor, run_id)
+
+
+def retry(actor, run_id, agent_id):
+    run, agent = _agent_for(actor, run_id, agent_id)
+    if agent["status"] not in ("failed", "blocked"):
+        raise ValueError(f"Sandbox is {agent['status']}; retry is for "
+                         "failed/blocked sandboxes.")
+    if run["status"] == "blocked":
+        return approve(actor, run_id)
+    if not agent.get("resource_kind"):
+        raise ValueError("No sandbox resource exists to retry in; "
+                         "approve the plan to spawn first.")
+    _set_run(run_id, status="running", finished_at=None)
+    threading.Thread(target=_run_agent, args=(run, agent, True),
+                     daemon=True).start()
+    return payload(actor, run_id)
+
+
+def collect(actor, run_id, agent_id):
+    run, agent = _agent_for(actor, run_id, agent_id)
+    if not agent.get("resource_kind"):
+        raise ValueError("No sandbox resource exists yet; nothing to "
+                         "collect. Blocked runs collect nothing.")
+    diff, artifacts = agent.get("diff") or "", []
+    for ev in transport().collect(run, agent):
+        if ev.get("type") == "log":
+            _log(run_id, agent_id, ev.get("line") or "")
+        elif ev.get("type") == "result":
+            diff = redact(ev.get("diff") or diff)
+            artifacts = ev.get("artifacts") or artifacts
+    _set_agent(agent_id, diff=diff,
+               artifacts=json.dumps(artifacts)[:4000])
+    _log(run_id, agent_id, "diff/artifacts collected for merge review")
+    return payload(actor, run_id)
+
+
+def merge_review(actor, run_id, approve_merge=False):
+    run = _get_run(actor, run_id, write=True)
+    agents = [a for a in _agents(run_id) if a["status"] == "done"]
+    if not agents:
+        raise ValueError("No finished sandbox diffs to review yet.")
+    body = [f"# Sandbox merge review {run_id}",
+            f"Repo: {run['repo']} · Task: {run['task']}",
+            "Status: review only. Nothing auto-merged or pushed.", ""]
+    for a in agents:
+        body += [f"## {a['name']} ({a['branch']})",
+                 a.get("diff") or "(no diff returned)", ""]
+    artifact = core.save_artifact("sandbox-merge-review",
+                                  f"Sandbox diffs {run_id}",
+                                  "\n".join(body), log=True)
+    if approve_merge:
+        if not _can_approve(actor):
+            raise PermissionError("Approving a merge needs admin/owner.")
+        _set_run(run_id, status="merge_approved",
+                 finished_at=time.time())
+        for a in agents:
+            _log(run_id, a["id"],
+                 "merge approved for review artifact; push/PR still "
+                 "needs explicit approval, nothing was pushed")
+    else:
+        _set_run(run_id, status="awaiting_merge_review")
+    out = payload(actor, run_id)
+    out["merge_artifact"] = artifact
+    return out
+
+
+def reap_due(now=None):
+    """TTL + budget hard-stop. Called on payload/activity reads."""
+    now = now or time.time()
+    c = _db()
+    runs = [dict(r) for r in c.execute(
+        "SELECT * FROM sandbox_runs WHERE status IN"
+        " ('running','planned','pending_approval')").fetchall()]
+    c.close()
+    reaped = []
+    for run in runs:
+        agents = _agents(run["id"])
+        # Budget metering: elapsed active time x rate, capped at budget.
+        spent = run.get("spent_usd") or 0.0
+        if run.get("started_at") and run["status"] == "running":
+            elapsed_h = max(0.0, now - run["started_at"]) / 3600.0
+            spent = min(run["budget_usd"],
+                        round(RATE_PER_HOUR * run["count"] * elapsed_h, 4))
+            _set_run(run["id"], spent_usd=spent)
+        expired = run.get("expires_at") and now >= run["expires_at"]
+        over_budget = run["status"] == "running" and spent >= run["budget_usd"]
+        if not (expired or over_budget):
+            continue
+        reason = "budget hard-stop" if over_budget else "TTL reached"
+        for a in agents:
+            if a["status"] in ACTIVE or a["status"] == "paused":
+                if a.get("resource_kind"):
+                    try:
+                        transport().stop_delete(a)
+                    except Exception as e:
+                        _log(run["id"], a["id"],
+                             f"{reason}: delete failed: {redact(str(e))}")
+                        continue
+                _set_agent(a["id"], status="deleted", grant_ref="",
+                           grant_expires=None)
+                _log(run["id"], a["id"],
+                     f"{reason}: sandbox auto-stopped and deleted, "
+                     "grant revoked")
+        _set_run(run["id"], status="expired", finished_at=now,
+                 spent_usd=spent)
+        reaped.append(run["id"])
+    return reaped
+
+
+def payload(actor, run_id=None):
+    try:
+        reap_due()
+    except Exception:
+        pass
+    out = {"capability": capability(actor), "runs": []}
+    if actor.get("role") == "anonymous" or not actor.get("scope"):
+        out["note"] = ("Anonymous read-only: sign in with WorkOS or "
+                       "connect GitHub to request sandboxes.")
+        return out
+    c = _db()
+    rows = [dict(r) for r in c.execute(
+        "SELECT * FROM sandbox_runs ORDER BY created DESC LIMIT 30"
+    ).fetchall()]
+    c.close()
+    for run in rows:
+        if run_id and run["id"] != run_id:
+            continue
+        if not _visible(actor, run):
+            continue
+        run["blockers"] = json.loads(run.get("blockers") or "[]")
+        agents = _agents(run["id"])
+        c = _db()
+        logs = [dict(r) for r in c.execute(
+            "SELECT agent_id,ts,line FROM sandbox_logs WHERE run_id=?"
+            " ORDER BY id DESC LIMIT 300", (run["id"],)).fetchall()]
+        audit = [dict(r) for r in c.execute(
+            "SELECT actor,action,detail,ts FROM sandbox_audit"
+            " WHERE run_id=? ORDER BY id DESC LIMIT 30",
+            (run["id"],)).fetchall()]
+        c.close()
+        by_agent = {}
+        for row in reversed(logs):
+            by_agent.setdefault(row["agent_id"], []).append(row["line"])
+        for a in agents:
+            a["logs"] = by_agent.get(a["id"], [])[-80:]
+            try:
+                a["artifacts"] = json.loads(a.get("artifacts") or "[]")
+            except Exception:
+                a["artifacts"] = []
+            # Grant references are identifiers, not secrets, but only
+            # the run's own scope/admins need to see them.
+            if not _visible(actor, run):
+                a["grant_ref"] = ""
+            a["ttl_left_seconds"] = max(
+                0, int((run.get("expires_at") or 0) - time.time())) \
+                if run.get("expires_at") else run["ttl_minutes"] * 60
+            a["budget_share_usd"] = round(
+                run["budget_usd"] / max(1, run["count"]), 2)
+        run["agents"] = agents
+        run["audit"] = audit
+        out["runs"].append(run)
+    if run_id and not out["runs"]:
+        raise PermissionError("That sandbox run is not in your workspace.")
+    return out
+
+
+def act(actor, body):
+    if not isinstance(body, dict):
+        raise ValueError("JSON body must be an object.")
+    action = str(body.get("action") or "")
+    if action in ("plan", "request", "create"):
+        return create_plan(actor, body.get("task"), body.get("repo"),
+                           body.get("count") or 3,
+                           body.get("ttl_minutes") or 30,
+                           body.get("budget_usd") or 1.0)
+    if action in ("approve", "spawn"):
+        return approve(actor, body.get("run_id"))
+    if action == "reject":
+        return reject(actor, body.get("run_id"))
+    if action == "pause":
+        return pause(actor, body.get("run_id"), body.get("agent_id"))
+    if action == "resume":
+        return resume(actor, body.get("run_id"), body.get("agent_id"))
+    if action in ("stop", "delete", "stop_delete"):
+        return stop_delete(actor, body.get("run_id"),
+                           body.get("agent_id"))
+    if action == "retry":
+        return retry(actor, body.get("run_id"), body.get("agent_id"))
+    if action == "collect":
+        return collect(actor, body.get("run_id"), body.get("agent_id"))
+    if action == "merge_review":
+        return merge_review(actor, body.get("run_id"), False)
+    if action == "merge_approve":
+        return merge_review(actor, body.get("run_id"), True)
+    if action == "status":
+        return payload(actor, body.get("run_id"))
+    raise ValueError(f"Unknown sandbox action: {action or '(empty)'}")
+
+
+def summary_text(actor):
+    data = payload(actor)
+    if not data["runs"]:
+        cap = data["capability"]
+        return ("No sandbox runs in your workspace yet. "
+                + ("Spawn blockers right now: "
+                   + "; ".join(cap["spawn_blockers"])
+                   if cap["spawn_blockers"] else
+                   "Caps allow spawning after approval."))
+    run = data["runs"][0]
+    lines = [f"Sandbox run {run['id']} ({run['repo']}): {run['status']}. "
+             f"{run['count']} subagent(s), TTL {run['ttl_minutes']}m, "
+             f"budget ${run['budget_usd']:.2f}, estimate "
+             f"${run['est_cost_usd']:.2f}, spent ${run['spent_usd']:.2f}."]
+    for a in run["agents"]:
+        lines.append(f"- {a['name']} [{a['branch']}]: {a['status']}"
+                     + (f" — {a['error']}" if a.get("error") else "")
+                     + (" — diff ready for review" if a.get("diff") else ""))
+    if run.get("blockers"):
+        lines.append("Blocked: " + "; ".join(run["blockers"]))
+    lines.append("Source: sandbox orchestrator state on the Sprite disk; "
+                 "no sandbox is claimed running unless its resource "
+                 "was created.")
+    return "\n".join(lines)

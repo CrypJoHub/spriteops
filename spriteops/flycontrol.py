@@ -374,9 +374,13 @@ def action(name, params=None):
                                          timeout=60, stream_lines=40),
         "checkpoint_get": lambda: api("GET", sprite_path(
             f"/checkpoints/{urllib.parse.quote(_name(p.get('id'),'checkpoint id'))}")),
+        # ForkRequest schema (Sprites API 2026-12-01): id is required,
+        # new_sprite_name optional. The old checkpoint_id/name keys were
+        # silently wrong against that schema.
         "checkpoint_fork": lambda: api("POST", sprite_path("/fork"), {
-            **({"checkpoint_id": _name(p["id"], "checkpoint id")} if p.get("id") else {}),
-            **({"name": _name(p["name"], "fork name")} if p.get("name") else {}),
+            "id": _name(p.get("id"), "checkpoint id"),
+            **({"new_sprite_name": _name(p["name"], "fork name")}
+               if p.get("name") else {}),
             "ephemeral_disk": bool(p.get("ephemeral"))}, timeout=90),
         # automations
         "automation_save": lambda: api(
@@ -674,6 +678,67 @@ def stop_machine(app, machine_id):
         f"{urllib.parse.quote(str(machine_id))}/stop", {})
 
 
+def exec_sprite(sprite, argv, env=None, timeout_ms=600000):
+    """Run a command in a Sprite via the Sprites exec API (NDJSON events).
+
+    Env values must be non-secret task metadata / grant references only:
+    callers must never pass tokens, cookies or session values. Output is
+    redacted by api() before it reaches logs/UI.
+    """
+    name = _name(sprite, "sprite name")
+    safe_env = {}
+    for k, v in (env or {}).items():
+        if SECRET_KEY.search(str(k)):
+            raise ValueError(f"refusing secret-shaped exec env key: {k}")
+        safe_env[str(k)[:64]] = str(v)[:2000]
+    body = {"argv": [str(a)[:500] for a in argv],
+            "env": safe_env, "stream": True,
+            "timeout_ms": max(1000, min(600000, int(timeout_ms))),
+            "max_output_bytes": 1048576}
+    result = api("POST", f"/v1/sprites/{urllib.parse.quote(name)}/exec",
+                 body, timeout=min(620, body["timeout_ms"] // 1000 + 20),
+                 stream_lines=2000)
+    lines = result.get("lines") if isinstance(result, dict) else None
+    if isinstance(lines, list):
+        return lines
+    return [result] if result else []
+
+
+def deploy_sandbox_machine(name, image, env=None):
+    """Fly Machine running the sandbox harness image (no secrets in env)."""
+    app = _name(name, "app name").lower()[:40]
+    safe_env = {}
+    for k, v in (env or {}).items():
+        if SECRET_KEY.search(str(k)):
+            raise ValueError(f"refusing secret-shaped machine env key: {k}")
+        safe_env[str(k)[:64]] = str(v)[:2000]
+    _machines_api("POST", "/apps", {"app_name": app, "org_slug": ORG})
+    machine = _machines_api("POST", f"/apps/{app}/machines", {
+        "name": app, "region": os.environ.get("FLY_REGION", "iad"),
+        "config": {
+            "image": str(image)[:200],
+            "init": {"cmd": ["/usr/local/bin/spriteops-harness", "run"]},
+            "env": safe_env,
+            "auto_destroy": True,
+            "restart": {"policy": "no"},
+        }})
+    return {"app": app, "machine_id": machine.get("id")}
+
+
+def delete_machine_app(app):
+    app = _name(app, "app name").lower()[:40]
+    try:
+        machines = _machines_api("GET", f"/apps/{app}/machines")
+        for m in machines if isinstance(machines, list) else []:
+            _machines_api(
+                "DELETE",
+                f"/apps/{app}/machines/{urllib.parse.quote(str(m.get('id')))}"
+                "?force=true")
+    except FlyError:
+        pass
+    return _machines_api("DELETE", f"/apps/{app}")
+
+
 def fork_sprite(name):
     """New Sprite forked from a fresh checkpoint of this one, so the
     built files and http service come with it. Budget/caps are
@@ -691,8 +756,9 @@ def fork_sprite(name):
             stack.extend(cur.values())
         elif isinstance(cur, list):
             stack.extend(cur)
-    params = {"name": _name(name, "sprite name")}
-    if cid:
-        params["id"] = cid
+    if not cid:
+        raise FlyError(502, {"message": "checkpoint create returned no "
+                                        "checkpoint id; fork not attempted"})
+    params = {"name": _name(name, "sprite name"), "id": cid}
     result = action("checkpoint_fork", params)
     return {"sprite": name, "checkpoint_id": cid, "result": result}

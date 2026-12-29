@@ -95,6 +95,10 @@ def log_activity(kind, detail="", status="done"):
 def activity_feed(limit=50):
     try: auto_stop_due()  # TTL enforcement on wake/read, sprite sleeps otherwise
     except Exception: pass
+    try:
+        from . import sandboxes as _sbx
+        _sbx.reap_due()  # sandbox TTL/budget hard-stop on read
+    except Exception: pass
     c=db(); rows=[dict(r) for r in c.execute(
         "SELECT * FROM activity ORDER BY id DESC LIMIT ?",(limit,)).fetchall()]
     builds=[dict(r) for r in c.execute("SELECT * FROM builds ORDER BY id DESC LIMIT 20").fetchall()]
@@ -872,6 +876,85 @@ def _write_fallback(q_raw):
             "I will rewrite it properly. Nothing was posted or sent.)")
 
 
+
+def _sandbox_actor(user, actor_role, identity, scope):
+    ident = identity if isinstance(identity, dict) else {}
+    role = actor_role or "owner"  # None = trusted internal/test caller
+    return {"role": role, "scope": scope,
+            "workspace_id": ident.get("workspace_id") or (
+                scope if scope and not str(scope).startswith("gh:") else None),
+            "workspace_role": ident.get("workspace_role"),
+            "actor_id": ident.get("actor_id") or (user or {}).get("login") or "",
+            "email": ident.get("email") or "",
+            "github_login": ident.get("github_login")
+            or (user or {}).get("login") or "",
+            "github_connected": bool(ident.get("github_connected")
+                                     or (user and user.get("token")))}
+
+
+def _sandbox_ask(q, q_raw, user, actor_role, identity, scope, named_repo):
+    """Deterministic sandbox intents. Returns answer text or None."""
+    if not re.search(r"\b(sandbox|subagent)s?\b", q):
+        return None
+    from . import sandboxes as _sbx
+    actor = _sandbox_actor(user, actor_role, identity, scope)
+    if actor_role == "anonymous":
+        return ("Ephemeral sandboxes are signed-in only. Anonymous is "
+                "read-only: sign in with WorkOS for your workspace or "
+                "connect GitHub, then ask me to spawn subagents. "
+                "Nothing was created.")
+    try:
+        if re.search(r"\b(stop|delete|kill)\b", q):
+            data = _sbx.payload(actor)
+            active = [r for r in data["runs"]
+                      if r["status"] in ("running", "planned",
+                                         "pending_approval", "blocked")]
+            if not active:
+                return "No active sandbox run to stop. " + _sbx.summary_text(actor)
+            _sbx.stop_delete(actor, active[0]["id"])
+            return "Stopped and deleted. " + _sbx.summary_text(actor)
+        if re.search(r"\b(approve|spawn them|go ahead and spawn)\b", q) \
+                and not re.search(r"\b(spawn|plan)\b.*\b(to|for)\b", q):
+            data = _sbx.payload(actor)
+            pending = [r for r in data["runs"] if r["status"] in
+                       ("planned", "pending_approval", "blocked")]
+            if not pending:
+                return "No sandbox plan is waiting for approval. " \
+                    + _sbx.summary_text(actor)
+            _sbx.approve(actor, pending[0]["id"])
+            return _sbx.summary_text(actor)
+        if re.search(r"\b(status|results?|how are|what happened|diffs?)\b", q):
+            return _sbx.summary_text(actor)
+        if re.search(r"\b(spawn|plan|run|start|create|use)\b", q):
+            task = re.sub(
+                r"^.*?(?:spawn|plan|run|start|create)(?:\s+\d+)?\s+"
+                r"(?:ephemeral\s+)?(?:subagents?|sandboxes?)\s*"
+                r"(?:in\s+sandboxes?\s*)?(?:to|for)?\s*",
+                "", q_raw, flags=re.I).strip(" .")
+            if len(task) < 8:
+                task = q_raw
+            count_m = re.search(r"\b([123])\s+(?:subagents?|sandboxes?)\b", q)
+            ttl_m = re.search(r"\b(15|30|60)\s*(?:min|minute)", q)
+            bud_m = re.search(r"\$\s*(0\.5|1(?:\.0+)?|2(?:\.0+)?)\b", q)
+            data = _sbx.create_plan(
+                actor, task, named_repo or "CrypJoHub/spriteops",
+                int(count_m.group(1)) if count_m else 3,
+                int(ttl_m.group(1)) if ttl_m else 30,
+                float(bud_m.group(1)) if bud_m else 1.0)
+            run = data["runs"][0]
+            if _sbx._can_approve(actor):
+                _sbx.approve(actor, run["id"])
+                return ("Planned and approval recorded. "
+                        + _sbx.summary_text(actor)
+                        + " Open Runs for sandbox cards, logs and diffs.")
+            return ("Sandbox plan requested; a workspace admin/owner must "
+                    "approve before anything spins up. "
+                    + _sbx.summary_text(actor)
+                    + " Open Runs to track it.")
+    except (PermissionError, ValueError) as e:
+        return f"Sandbox request not done: {e}"
+    return _sbx.summary_text(actor)
+
 def ask(question, user=None, history=None, confidence=None, actor_role=None, identity=None):
     """Relevant answers + hands-free actions for the whole site.
 
@@ -1102,6 +1185,13 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
     if re.fullmatch(r"(do it|that thing|fix it|handle it|go ahead)[.! ]*", q):
         return done("Do what exactly? Name the task, repo, or page and I will "
                     "do it now — I will not guess and claim it is done.")
+
+    _sbx_answer = _sandbox_ask(q, q_raw, user, actor_role, identity,
+                               scope, named_repo)
+    if _sbx_answer is not None:
+        set_phase("done", "Sandbox request handled")
+        return done(_sbx_answer, nav_if("runs"), act="sandboxes",
+                    preserve_phase=True)
 
     # Repo reports: fresh GitHub + live app + watch scan, source-labelled.
     # Must run before generic GitHub-activity/connector/scan intents, which
@@ -1620,6 +1710,8 @@ def _tool_specs():
       t("plan_build","Plan an autonomous build/deploy inside prepaid caps; returns estimate, blocks, payment approval if needed",{"request":{"type":"string"}},["request"]),
       t("execute_build","Build files on disk and deploy inside caps. Blocked plans do not execute; payment is never executed.",{"request":{"type":"string"},"files":{"type":"object"}},["request"]),
       t("activity_feed","Recent activity feed and builds"),
+      t("sandbox_status","Ephemeral subagent sandbox status, caps, TTL, budget and spawn blockers (source-labelled)"),
+      t("sandbox_plan","Plan ephemeral subagent sandboxes for a coding task; approval/caps/budget gates apply, never copy local sessions/secrets",{"task":{"type":"string"},"repo":{"type":"string"}},["task"]),
     ]
 
 def _run_tool(name, args, user=None, actor_role=None, scope=None):
@@ -1636,6 +1728,10 @@ def _run_tool(name, args, user=None, actor_role=None, scope=None):
         return {"error": "owner-only tool", "denied": True,
                 "note": "Global actions need the owner GitHub account; "
                         "members use their own workspace."}
+    if name == "sandbox_plan" and actor_role == "anonymous":
+        return {"error": "sign-in required", "denied": True,
+                "note": "Anonymous is read-only; sign in with WorkOS or "
+                        "connect GitHub to request sandboxes."}
     if name == "plan_build" and actor_role == "anonymous":
         return {"error": "sign-in required", "denied": True,
                 "note": "Sign in with WorkOS or connect GitHub to plan a build."}
@@ -1675,6 +1771,22 @@ def _run_tool(name, args, user=None, actor_role=None, scope=None):
         elif name=="plan_build": r=plan_build(args["request"],user,actor_role=actor_role)
         elif name=="execute_build": r=execute_build(args["request"],args.get("files") or {},user,actor_role=actor_role)
         elif name=="activity_feed": r=activity_feed(30)
+        elif name in ("sandbox_status", "sandbox_plan"):
+            from . import sandboxes as _sbx
+            _actor = _sandbox_actor(user, actor_role,
+                                    {"scope": scope}, scope)
+            if name == "sandbox_status":
+                r = {"report": _sbx.summary_text(_actor),
+                     "capability": _sbx.capability(_actor)}
+            else:
+                _data = _sbx.create_plan(
+                    _actor, args.get("task", ""),
+                    args.get("repo") or "CrypJoHub/spriteops")
+                r = {"report": _sbx.summary_text(_actor),
+                     "run_id": _data["runs"][0]["id"],
+                     "status": _data["runs"][0]["status"],
+                     "note": "Approval/caps/budget gates apply; nothing "
+                             "spawns or spends without approval."}
         else: r={"error":f"unknown tool {name}"}
         if can_global: log_activity("tool", f"{name} done", "done")
         return r
