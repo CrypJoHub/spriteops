@@ -127,7 +127,10 @@ Verified live 2026-12-29: clean harness Sprite + checkpoint configured,
 $0.50 approved budget, 1-sandbox/15-min plan forked the harness, cloned
 the repo, streamed logs and a real diff back, merge review saved, sandbox
 deleted; Fly month usage stayed $0.49 estimated (spend limit $1). Sandbox
-cards appear only after a plan is set, exactly the selected count. The
+cards appear only after a plan is set, exactly the selected count.
+Deleted/completed/rejected runs auto-collapse into Sandbox history
+(count + expandable diffs/artifacts/audit, admin/owner Clear history)
+so finished cards never litter the main section. The
 Acting as Anonymous/Member/Owner pill is a sliding role preview — it
 restricts the UI per role but never escalates real permissions; the API
 enforces the signed-in role. Count, TTL, budget
