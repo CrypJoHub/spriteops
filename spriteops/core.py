@@ -33,6 +33,13 @@ def db():
     CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
     CREATE TABLE IF NOT EXISTS activity(id INTEGER PRIMARY KEY, ts REAL, kind TEXT, detail TEXT, status TEXT);
     CREATE TABLE IF NOT EXISTS builds(id INTEGER PRIMARY KEY, ts REAL, name TEXT, request TEXT, plan TEXT, status TEXT, auto_stop_at REAL, url TEXT);
+    CREATE TABLE IF NOT EXISTS workspace_watchlist(
+      workspace_id TEXT, repo TEXT, added_by TEXT, added REAL,
+      PRIMARY KEY(workspace_id, repo));
+    CREATE TABLE IF NOT EXISTS workspace_hackathons(
+      workspace_id TEXT, repo TEXT, name TEXT, deadline TEXT,
+      demo_url TEXT, post_url TEXT, submission_url TEXT, checklist TEXT,
+      next_action TEXT, updated REAL, PRIMARY KEY(workspace_id, repo));
     """)
     return c
 
@@ -379,7 +386,17 @@ def _norm_q(q):
         q = re.sub(pat, rep, q)
     return q.strip()
 
-def _repo_candidates(st, user):
+def _repo_candidates(st, user, actor_role=None, workspace_repos=None):
+    """Repos a bare name may resolve against, scoped to the actor.
+
+    Owner/trusted: global watchlist/snapshots/hackathons. Signed-in
+    member: only their workspace watchlist (never the owner's global
+    list, or one user's bare "app" could resolve to another user's
+    repo). Anonymous: none - explicit owner/name or the public
+    SpriteOps product repo only.
+    """
+    if actor_role not in (None, "owner"):
+        return list(workspace_repos or [])
     cands = []
     for src in (st["watchlist"], st["snapshots"], st.get("hackathons") or []):
         for r in src:
@@ -387,7 +404,7 @@ def _repo_candidates(st, user):
                 cands.append(r["repo"])
     return cands
 
-def _resolve_repo(q_raw, q, st, user):
+def _resolve_repo(q_raw, q, st, user, actor_role=None, workspace_repos=None):
     """Named owner/name, or bare repo name matched against known repos."""
     m = re.search(r"([\w.-]+/[\w.-]+)", q_raw)
     if m and not q_raw.lower().startswith("http"):
@@ -395,7 +412,7 @@ def _resolve_repo(q_raw, q, st, user):
     if "spriteops" in q and re.search(
             r"\b(repo|report|changes?|commits?|github|scan|check|status|digest|activity)\b", q):
         return "CrypJoHub/spriteops", []
-    cands = _repo_candidates(st, user)
+    cands = _repo_candidates(st, user, actor_role, workspace_repos)
     hits = [c for c in cands
             if re.search(r"(?<![\w.-])" + re.escape(c.split("/")[-1].lower()) + r"(?![\w.-])", q)
             or re.search(r"(?<![\w./-])" + re.escape(c.lower()) + r"(?![\w./-])", q)]
@@ -434,19 +451,29 @@ def _is_concept_question(q):
         r"(a\s+|an\s+|the\s+)?(hackathon|hack-mas|hackmas|digest|connectors?|"
         r"oauth|tokens?|sweater mode)\b", q))
 
-def _save_context(patch):
+def _context_key(scope=None):
+    # Per-user/workspace context: one user's last repo/intent must never
+    # resolve another user's "it"/"add them". Anonymous gets none.
+    return "ask_context:" + str(scope) if scope else None
+def _save_context(patch, scope=None):
+    key = _context_key(scope)
+    if not key:
+        return
     try:
-        c = db(); row = c.execute("SELECT value FROM meta WHERE key='ask_context'").fetchone()
+        c = db(); row = c.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
         ctx = json.loads(row[0]) if row else {}
         ctx.update(patch); ctx["ts"] = time.time()
-        c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('ask_context',?)",
-                  (json.dumps(ctx),)); c.commit(); c.close()
+        c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
+                  (key, json.dumps(ctx))); c.commit(); c.close()
     except Exception:
         pass
 
-def _load_context():
+def _load_context(scope=None):
+    key = _context_key(scope)
+    if not key:
+        return {}
     try:
-        c = db(); row = c.execute("SELECT value FROM meta WHERE key='ask_context'").fetchone()
+        c = db(); row = c.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
         c.close(); return json.loads(row[0]) if row else {}
     except Exception:
         return {}
@@ -837,12 +864,153 @@ def activity_report(q="", now=None):
     return "\n".join(lines)
 
 # --- deterministic drafts: write requests must finish with the draft ---
-def _submission_draft(st, style="", shorter=False):
-    hs = st.get("hackathons") or []
-    h = hs[0] if hs else {}
-    repo = h.get("repo") or "CrypJoHub/spriteops"
-    deadline = h.get("deadline") or "2 January 2027, 09:00 WAT"
-    demo = h.get("demo_url") or "https://spriteops-cal6v.sprites.app"
+SPRITEOPS_REPO = "CrypJoHub/spriteops"
+SPRITEOPS_DEMO = "https://spriteops-cal6v.sprites.app"
+def _primary_hackathon(hs):
+    """The Fly.io Hack-mas / SpriteOps row, never just the newest row.
+
+    Saved rows can be mislinked (the Fly row once carried the
+    aegis-stream repo), so match on the exact SpriteOps repo first,
+    then a Hack-mas name, and only then fall back to the first row.
+    """
+    hs = hs or []
+    for h in hs:
+        if (h.get("repo") or "").lower() == SPRITEOPS_REPO.lower():
+            return h
+    for h in hs:
+        if re.search(r"hack-?mas", h.get("name") or "", re.I):
+            return h
+    return hs[0] if hs else {}
+def _exact_hackathon(rows, repo):
+    """Hackathon row for exactly this owner/name (case-insensitive).
+
+    Never a similar name, never the newest/first row: a demo/deadline
+    may only come from the row whose repo is the selected repo.
+    """
+    if not repo:
+        return None
+    want = repo.strip().lower()
+    for h in rows or []:
+        if (h.get("repo") or "").strip().lower() == want:
+            return h
+    return None
+
+def workspace_watchlist_repos(workspace_id):
+    if not workspace_id:
+        return []
+    c = db()
+    rows = [r[0] for r in c.execute(
+        "SELECT repo FROM workspace_watchlist WHERE workspace_id=?"
+        " ORDER BY added", (workspace_id,)).fetchall()]
+    c.close(); return rows
+
+def workspace_hackathon_rows(workspace_id):
+    if not workspace_id:
+        return []
+    c = db()
+    rows = [hackathon_row(r) for r in c.execute(
+        "SELECT repo,name,deadline,demo_url,post_url,submission_url,"
+        "checklist,next_action,updated FROM workspace_hackathons"
+        " WHERE workspace_id=? ORDER BY updated DESC",
+        (workspace_id,)).fetchall()]
+    c.close(); return rows
+
+def resolve_link_context(st, actor_role=None, identity=None,
+                         named_repo=None, workspace_repos=None,
+                         workspace_rows=None, product=False):
+    """Exact repo/demo/deadline for a draft/what's-left/hackathon answer.
+
+    Rules for every user, not just the owner:
+    - product=True (the draft is about SpriteOps itself, or the owner
+      asking for the Hack-mas draft): public SpriteOps repo/demo;
+      deadline/demo only from the exact CrypJoHub/spriteops row.
+    - explicit owner/name: that repo; demo/deadline only from a row
+      visible to this actor whose repo matches exactly.
+    - signed-in member, no repo named: their workspace watchlist is
+      the selection. Exactly one repo -> that repo. Several ->
+      ambiguous (ask, list them). None -> unavailable (ask to add).
+      The owner's global rows/watchlist are never a fallback.
+    - anonymous, no repo named, not product: unavailable; sign in or
+      name owner/name. No owner demo/checklist leak.
+    Returns dict(repo, demo, deadline, row, ambiguous, unavailable).
+    """
+    ident = identity if isinstance(identity, dict) else {}
+    can_global = actor_role is None or actor_role == "owner"
+    if product:
+        row = _exact_hackathon(st.get("hackathons"), SPRITEOPS_REPO)
+        return {"repo": SPRITEOPS_REPO,
+                "demo": (row or {}).get("demo_url") or SPRITEOPS_DEMO,
+                "deadline": (row or {}).get("deadline")
+                            or "2 January 2027, 09:00 WAT",
+                "row": row, "ambiguous": [], "unavailable": None,
+                "product": True}
+    # Rows this actor may draw demo/deadline from.
+    if can_global:
+        visible_rows = list(st.get("hackathons") or [])
+    elif actor_role == "anonymous":
+        visible_rows = []
+    else:
+        visible_rows = list(workspace_rows or [])
+    repo = named_repo
+    if not repo and not can_global and actor_role != "anonymous":
+        cands = list(workspace_repos or [])
+        if len(cands) == 1:
+            repo = cands[0]
+        elif len(cands) > 1:
+            return {"repo": None, "demo": None, "deadline": None,
+                    "row": None, "ambiguous": cands,
+                    "unavailable": None, "product": False}
+    if not repo and can_global:
+        # Owner's own submission context is the SpriteOps row.
+        return resolve_link_context(st, actor_role, identity,
+                                    product=True)
+    if not repo:
+        return {"repo": None, "demo": None, "deadline": None,
+                "row": None, "ambiguous": [],
+                "unavailable": ("Sign in and add your repo to your "
+                                "workspace watchlist, or name it as "
+                                "owner/name, and I will use exactly "
+                                "that repo."),
+                "product": False}
+    row = _exact_hackathon(visible_rows, repo)
+    return {"repo": repo,
+            "demo": (row or {}).get("demo_url") or None,
+            "deadline": (row or {}).get("deadline") or None,
+            "row": row, "ambiguous": [], "unavailable": None,
+            "product": False}
+
+def _personal_submission_draft(ctx, style="", shorter=False):
+    repo = ctx["repo"]; name = repo.split("/")[-1]
+    row = ctx.get("row") or {}
+    hack = row.get("name") or "your hackathon"
+    demo = ctx.get("demo") or "not set yet - add your demo link"
+    deadline = ctx.get("deadline") or "not set yet"
+    if shorter or "short" in style or "concise" in style:
+        return (f"{name} - submission draft for {hack}. "
+                f"Code: github.com/{repo} - Demo: {demo} - "
+                f"Deadline: {deadline}. Status: DRAFT only, not "
+                "posted, not submitted.")
+    left = [i["label"] for i in (row.get("checklist") or [])
+            if not i.get("done")]
+    return f"""Title: {name}
+
+Hackathon: {hack}
+Links: Code github.com/{repo} - Demo {demo}
+Deadline: {deadline}
+
+Description: [What {name} does, who it is for, and what makes it different - tell me the details and I will tighten this.]
+
+Demo script (60-90s): 1) Open the demo. 2) Show the core flow end to end. 3) Show the result/proof. 4) Close with the code link.
+
+Status: DRAFT only - not posted, not submitted. Approval needed before either.""" + (
+        f" Still open on your checklist: {', '.join(left)}." if left else "")
+
+def _submission_draft(st, style="", shorter=False, ctx=None):
+    if ctx is not None and not ctx.get("product"):
+        return _personal_submission_draft(ctx, style, shorter)
+    if ctx is None:
+        ctx = resolve_link_context(st, product=True)
+    repo = ctx["repo"]; demo = ctx["demo"]; deadline = ctx["deadline"]
     if shorter or "short" in style or "concise" in style:
         return ("SpriteOps — a persistent personal agent on a Fly Sprite. "
                 "She sleeps to zero, wakes on trigger, watches your GitHub "
@@ -863,7 +1031,7 @@ What makes her different: state lives on the Sprite disk, so she remembers watch
 Links: Live {demo} · Code github.com/{repo}
 Deadline: {deadline}
 
-Demo script (60-90s): 1) Cold Sprite wakes. 2) Wake & watch a repo — digest diffs, no spam on re-wake. 3) Runs → Sandboxes — plan subagents, approval gate, honest blocked state while spend/harness are not approved/ready. 4) Ask for a submission draft — she writes and saves it. 5) Sweater toggle, then sleep — idle cost zero.
+Demo script (60-90s): 1) Cold Sprite wakes. 2) Wake & watch a repo — digest diffs, no spam on re-wake. 3) Runs page, Ephemeral Subagent Sandboxes section — plan subagents, approval gate, honest blocked state while spend/harness are not approved/ready. 4) Ask for a submission draft — she writes and saves it. 5) Sweater toggle, then sleep — idle cost zero.
 
 Post draft: I built SpriteOps for Fly.io Hack-mas: a personal agent on a Fly Sprite that sleeps to zero, wakes to watch my repos, drafts my updates, builds inside prepaid caps, and remembers what I teach her. Live: {demo} #Hackmas @flydotio
 
@@ -951,7 +1119,7 @@ def _sandbox_ask(q, q_raw, user, actor_role, identity, scope, named_repo):
             ttl_m = re.search(r"\b(15|30|60)\s*(?:min|minute)", q)
             bud_m = re.search(r"\$\s*(0\.5|1(?:\.0+)?|2(?:\.0+)?)\b", q)
             data = _sbx.create_plan(
-                actor, task, named_repo or "CrypJoHub/spriteops",
+                actor, task, named_repo,
                 int(count_m.group(1)) if count_m else None,
                 int(ttl_m.group(1)) if ttl_m else None,
                 float(bud_m.group(1)) if bud_m else None)
@@ -990,6 +1158,8 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
     scope = (identity or {}).get("scope") if isinstance(identity, dict) else None
     if actor_role == "anonymous":
         scope = None  # anonymous: session-only, no personal persistence
+    if can_global and not scope:
+        scope = "owner"  # trusted/owner context, still scoped
     learned = _memory.extract(scope, q_raw) if scope else None
     own_github = bool(user and user.get("token"))
     # multi-step: "do X then Y then Z" runs each step in order, verifies, reports once
@@ -1020,10 +1190,27 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
     uctx = " ".join(str(h.get("text", "")) for h in history
                     if h.get("role") == "user").lower()
     woke = ph["name"] == "sleeping"
-    default_repo = (st["watchlist"][0]["repo"] if st["watchlist"] else
-                    (st["snapshots"][0]["repo"] if st["snapshots"] else "CrypJoHub/aegis-stream"))
-    named_repo, ambiguous = _resolve_repo(q_raw, q, st, user)
-    ask_ctx = _load_context()
+    workspace_id = (identity or {}).get("workspace_id") \
+        if isinstance(identity, dict) else None
+    ws_repos = workspace_watchlist_repos(workspace_id) \
+        if workspace_id and not can_global else []
+    ws_rows = workspace_hackathon_rows(workspace_id) \
+        if workspace_id and not can_global else []
+    # Default repo is actor-scoped: owner -> global watchlist; member ->
+    # their workspace selection; anonymous -> the public product repo.
+    # Never another user's repo as a silent fallback.
+    if can_global:
+        default_repo = (st["watchlist"][0]["repo"] if st["watchlist"] else
+                        (st["snapshots"][0]["repo"] if st["snapshots"]
+                         else SPRITEOPS_REPO))
+    elif actor_role == "anonymous":
+        default_repo = SPRITEOPS_REPO
+    else:
+        default_repo = ws_repos[0] if len(ws_repos) == 1 else None
+    named_repo, ambiguous = _resolve_repo(
+        q_raw, q, st, user, actor_role=actor_role,
+        workspace_repos=ws_repos)
+    ask_ctx = _load_context(scope)
     if not named_repo and re.search(r"\b(it|that one|that repo)\b", q) and \
             re.search(r"\b(scan|check|status|report|pull up|open|show|add|watch)\b", q):
         named_repo = ask_ctx.get("last_repo") or \
@@ -1156,29 +1343,73 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
         n = _memory.forget(scope, _fm.group(1).strip(" ."))
         return done(f"Forgotten ({n} item(s) removed from your workspace memory)."
                     if n else "I had nothing matching that in your workspace memory.")
+    def _link_ctx():
+        # Product draft = about SpriteOps itself. A signed-in member
+        # asking for "my/the submission" without naming SpriteOps gets
+        # their own workspace repo; owner/anonymous get the public
+        # SpriteOps/Hack-mas context. Explicit other repo always wins.
+        product = not (named_repo and named_repo.lower()
+                       != SPRITEOPS_REPO.lower()) and (
+            can_global or actor_role == "anonymous"
+            or "spriteops" in q or "hack-mas" in q or "hackmas" in q)
+        return resolve_link_context(
+            st, actor_role=actor_role, identity=identity,
+            named_repo=named_repo, workspace_repos=ws_repos,
+            workspace_rows=ws_rows, product=product)
+    def _link_blocked(ctx):
+        if ctx.get("ambiguous"):
+            return done("Which repo is this for: "
+                        + ", ".join(ctx["ambiguous"])
+                        + "? Say the full owner/name and I will use "
+                        "exactly that repo - I won't guess between "
+                        "your repos.", act="clarify")
+        if ctx.get("unavailable"):
+            return done(ctx["unavailable"], act="clarify")
+        return None
     if re.search(r"\b(what'?s left|what is left|left before|remaining|still (need|to do))\b", q) \
             and re.search(r"\b(submission|submit|hack-?mas|hackathon|deadline)\b", q):
-        # Remaining work, phrased as actions. The saved checklist row
-        # can be stale/mislinked (it once pointed at aegis-stream with
-        # Submitted ticked and everything else unticked), so never
-        # parrot its labels as if they were the remaining tasks.
-        return done("Still to do before submission: record the 60-90s "
-                    "demo; publish the public post tagging @flydotio "
-                    "(approval first); submit before 2 Jan 2027, "
-                    "09:00 WAT. Already done: public code repo synced "
-                    "and submission draft written on request. Nothing "
-                    "gets posted or submitted without approval.")
+        ctx = _link_ctx(); blocked = _link_blocked(ctx)
+        if blocked:
+            return blocked
+        if ctx["product"]:
+            # Remaining work, phrased as actions. The saved checklist
+            # row can be stale/mislinked, so never parrot its labels.
+            return done("Still to do before submission: record the 60-90s "
+                        "demo; publish the public post tagging @flydotio "
+                        "(approval first); submit before 2 Jan 2027, "
+                        "09:00 WAT. Already done: public code repo synced "
+                        "and submission draft written on request. Nothing "
+                        "gets posted or submitted without approval.")
+        row = ctx.get("row") or {}
+        left = [i["label"] for i in (row.get("checklist") or [])
+                if not i.get("done")]
+        bits = [f"For {ctx['repo']}"]
+        if row.get("name"):
+            bits.append(f"({row['name']})")
+        bits.append("still to do: "
+                    + ("; ".join(left) if left else
+                       "record the demo, publish the public post, submit")
+                    + ".")
+        bits.append("Demo: " + (ctx["demo"] or "not set yet") + ".")
+        bits.append("Deadline: " + (ctx["deadline"] or "not set yet") + ".")
+        bits.append("Nothing gets posted or submitted without approval.")
+        return done(" ".join(bits))
     _shorter = bool(re.search(r"\b(shorter|more concise|condense|trim it)\b", q))
     _is_sub_draft = bool(re.search(
         r"\b(draft|write|make|create|prepare)\b", q) and re.search(
         r"\b(submission|hack-?mas|hackathon entry)\b", q)) or \
         (_shorter and _last_draft and "spriteops" in _last_draft.lower())
     if _is_sub_draft:
+        ctx = _link_ctx(); blocked = _link_blocked(ctx)
+        if blocked:
+            return blocked
         set_phase("writing", "Writing submission draft")
-        text = _submission_draft(st, _mem_style, shorter=_shorter)
+        text = _submission_draft(st, _mem_style, shorter=_shorter,
+                                 ctx=ctx)
         saved = ""
         if can_global:
-            save_artifact("submission-draft", "SpriteOps submission draft",
+            save_artifact("submission-draft",
+                          f"{ctx['repo']} submission draft",
                           text, log=True)
             saved = " Saved to Artifacts."
         elif scope:
@@ -1241,9 +1472,15 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
         hm = re.search(r"([\w.-]+/[\w.-]+)", hist_text)
         if hm:
             named_repo = hm.group(1).strip(".,!?")
-        elif "spriteops" in hist_text.lower() or re.search(
-                r"\b(what changed|changes? today|activity today|what did you do)\b", q):
+        elif "spriteops" in hist_text.lower():
             named_repo = "CrypJoHub/spriteops"
+        elif re.search(r"\b(what changed|changes? today|activity today|what did you do)\b", q):
+            # Owner/anonymous: the public product. Member: their single
+            # workspace repo; several/none -> ask below via no target.
+            named_repo = ("CrypJoHub/spriteops"
+                          if can_global or actor_role == "anonymous"
+                          else (ws_repos[0] if len(ws_repos) == 1
+                                else None))
         elif ask_ctx.get("last_repo") and re.search(
                 r"^(and\s+)?(yesterday|today|this week|last week|again)\b|\b(sync|synced|live app)\b", q):
             named_repo = ask_ctx["last_repo"]
@@ -1278,7 +1515,7 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
             answer = (f"I couldn't build a truthful report on {target}: {e}. "
                       "I won't call that zero changes.")
         if can_global:
-            _save_context({"last_repo": target, "last_intent": "repo_report"})
+            _save_context({"last_repo": target, "last_intent": "repo_report"}, scope)
             log_event("repo-report", answer[:300], target)
         return done(answer, nav_if("watchlist"), act="repo_report",
                     preserve_phase=True)
@@ -1358,9 +1595,9 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
             answer += (f" {len(possible)} more had only a weak signal "
                        f"({', '.join(r['full_name'] for r in possible[:3])}), left off.")
         set_phase("done", f"Hackathon sweep: {len(ranked)} linked of {sweep['checked']} checked")
-        if can_global: _save_context({"last_repos": [r["full_name"] for r in ranked],
+        _save_context({"last_repos": [r["full_name"] for r in ranked],
                        "last_repo": ranked[0]["full_name"] if ranked else None,
-                       "last_intent": "hackathon_sweep"})
+                       "last_intent": "hackathon_sweep"}, scope)
         return done(answer, [nav("watchlist")], act="hackathon_sweep", preserve_phase=True)
     # GitHub activity analytics: active days / streak / commits / PRs / issues
     if _is_github_activity_query(q):
@@ -1411,7 +1648,7 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
         if can_global:
             save_artifact("connector-status", str(conn_q), rep["answer"], log=True)
             log_event("connector-status", rep["answer"][:300])
-            _save_context({"last_connector": conn_q, "last_intent": "connector_status"})
+            _save_context({"last_connector": conn_q, "last_intent": "connector_status"}, scope)
         set_phase("error" if rep.get("errors") else "done",
                   f"Connector status: {conn_q}" + (" with errors" if rep.get("errors") else " ok"))
         actions = [nav("connectors")]
@@ -1469,13 +1706,17 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
     # hackathon checklist by voice
     m = re.search(r"\bmark\b (.+?) \b(done|complete|finished|undone|not done)\b", q)
     if m:
-        if not can_global:
-            return denied("Editing the global hackathon checklist")
-        hs = st.get("hackathons") or []
-        if not hs:
-            return done("No hackathon linked yet. Opening page 7 so we can link the repo first.",
-                        [nav("settings")])
-        h = hs[0]; label_q = m.group(1); done_flag = m.group(2) != "undone" and m.group(2) != "not done"
+        if actor_role == "anonymous":
+            return denied("Editing a hackathon checklist")
+        ctx = _link_ctx(); blocked = _link_blocked(ctx)
+        if blocked:
+            return blocked
+        h = ctx.get("row")
+        if not h:
+            return done(f"No hackathon linked yet for {ctx['repo']}. "
+                        "Opening page 7 so we can link that exact repo "
+                        "first.", [nav("settings")])
+        label_q = m.group(1); done_flag = m.group(2) != "undone" and m.group(2) != "not done"
         hit = None
         for item in h["checklist"]:
             if any(w in item["label"].lower() for w in label_q.split() if len(w) > 2):
@@ -1483,7 +1724,11 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
         if not hit:
             return done("I couldn't match that to a checklist item: " +
                         ", ".join(i["label"] for i in h["checklist"]) + ".", [nav("settings")])
-        save_hackathon({**h, "checklist": h["checklist"]})
+        if can_global:
+            save_hackathon({**h, "checklist": h["checklist"]})
+        else:
+            save_workspace_hackathon(workspace_id,
+                                     {**h, "checklist": h["checklist"]})
         left = [i["label"] for i in h["checklist"] if not i["done"]]
         return done(f"Marked “{hit}” {'done' if done_flag else 'not done'}. " +
                     (f"Still open: {', '.join(left)}." if left else "Checklist complete."),
@@ -1563,10 +1808,11 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
             if re.search(r"\b" + re.escape(key) + r"\b", q):
                 view = _VIEWS[key]
                 extra = ""
-                if view == "settings" and (st.get("hackathons")):
-                    h = st["hackathons"][0]
-                    left = [i["label"] for i in h["checklist"] if not i["done"]]
-                    extra = f" {h['name'] or 'Hackathon'} deadline {h['deadline'] or 'not set'}, checklist {len(h['checklist'])-len(left)}/{len(h['checklist'])} done."
+                if view == "settings":
+                    ctx = _link_ctx(); h = ctx.get("row")
+                    if h:
+                        left = [i["label"] for i in h["checklist"] if not i["done"]]
+                        extra = f" {h['name'] or 'Hackathon'} for {h['repo']}, deadline {h['deadline'] or 'not set'}, checklist {len(h['checklist'])-len(left)}/{len(h['checklist'])} done."
                 return done(f"Opening {view}.{extra}", [nav(view)])
     if re.search(r"^\s*(wake|wake up|hey|hi|hello)\b", q):
         return done("Hi, I'm awake now, what do you want me to do?")
@@ -1604,8 +1850,18 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
             and re.search(r"\b(you|your|sprite|spriteops|fly|this|running)\b", q)):
         return done("Idle cost is zero while I sleep to zero. Live usage and the spend cap live in the Fly dashboard, I can't read them from inside the Sprite.")
     if re.search(r"\b(watchlist|watching|which repo)\b", q):
-        wl = ", ".join(w["repo"] for w in st["watchlist"]) or repo
-        return done(f"I'm watching {wl}.", nav_if("watchlist"))
+        if can_global:
+            wl = ", ".join(w["repo"] for w in st["watchlist"]) or repo
+            return done(f"I'm watching {wl}.", nav_if("watchlist"))
+        if actor_role == "anonymous":
+            return done("Sign in for your own workspace watchlist. "
+                        "Anonymous browsing shows the public SpriteOps "
+                        "demo only.", nav_if("watchlist"))
+        wl = ", ".join(ws_repos)
+        return done(f"Your workspace watchlist: {wl}." if wl else
+                    "Your workspace watchlist is empty. Add a repo "
+                    "as owner/name on Connectors.",
+                    nav_if("watchlist"))
     if re.search(r"\b(last run|run history|when did you)\b", q):
         if not run:
             return done("No runs yet. Tell me to run a scan and I'll do the first one now.")
@@ -1635,17 +1891,21 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
                     "trigger, diff your repos, and save digests to disk. Porcelain outside, serious underneath.")
     if re.search(r"\b(hack-?mas|hackathon|deadline|prize|submit|checklist)\b", q) \
             and not _is_concept_question(q):
-        hs = st.get("hackathons") or []
-        if hs:
-            h = hs[0]; left = [x["label"] for x in h["checklist"] if not x["done"]]
+        ctx = _link_ctx(); blocked = _link_blocked(ctx)
+        if blocked:
+            return blocked
+        h = ctx.get("row")
+        if h:
+            left = [x["label"] for x in h["checklist"] if not x["done"]]
             return done(f"{h['name'] or 'Hackathon'} for {h['repo']}: deadline {h['deadline'] or 'not set'}. "
                         f"Checklist {len(h['checklist'])-len(left)}/{len(h['checklist'])} done"
                         + (f", still open: {', '.join(left)}." if left else ", all done.")
                         + (f" Next action: {h['next_action']}" if h.get("next_action") else "")
                         + " Opening page 7.", [nav("settings")])
-        return done("No hackathon linked yet. Opening page 7: link the watched repo to its hackathon, "
-                    "deadline, demo and post links, and I'll track countdown and checklist. "
-                    "Hack-mas itself: submit before 2 January, 09:00 WAT.", [nav("settings")])
+        return done(f"No hackathon linked yet for {ctx['repo']}. Opening page 7: link that exact repo to its hackathon, "
+                    "deadline, demo and post links, and I'll track countdown and checklist."
+                    + (" Hack-mas itself: submit before 2 January, 09:00 WAT."
+                       if ctx["product"] else ""), [nav("settings")])
     if re.search(r"\b(oauth|token|password|secret|credential|security|privacy)\b", q) \
             and not _is_concept_question(q):
         return done("Your GitHub token is encrypted on disk with a server secret, tied to your session only, "
@@ -1758,6 +2018,8 @@ def _run_tool(name, args, user=None, actor_role=None, scope=None):
     can_global = actor_role is None or actor_role == "owner"
     if actor_role == "anonymous":
         scope = None  # anonymous: session-only, no personal persistence
+    if can_global and not scope:
+        scope = "owner"  # trusted/owner context, still scoped
     own_github = bool(user and user.get("token"))
     # Brain tools obey the same lock-down as routes: global mutations and
     # owner-connector account data are owner-only; members may plan.
@@ -1819,7 +2081,7 @@ def _run_tool(name, args, user=None, actor_role=None, scope=None):
             else:
                 _data = _sbx.create_plan(
                     _actor, args.get("task", ""),
-                    args.get("repo") or "CrypJoHub/spriteops")
+                    args.get("repo") or None)
                 r = {"report": _sbx.summary_text(_actor),
                      "run_id": _data["runs"][0]["id"],
                      "status": _data["runs"][0]["status"],
@@ -2747,7 +3009,7 @@ def get_hackathon(repo):
     c = db()
     row = c.execute("SELECT * FROM hackathons WHERE repo=?", (repo,)).fetchone(); c.close()
     return hackathon_row(row)
-def save_hackathon(d):
+def _clean_hackathon(d):
     if not isinstance(d, dict): raise ValueError("hackathon must be an object")
     s = lambda k: d.get(k).strip() if isinstance(d.get(k), str) else ""
     repo = s("repo")
@@ -2764,14 +3026,33 @@ def save_hackathon(d):
                   "done": bool(x.get("done")) if isinstance(x, dict) else False}
                  for x in checklist
                  if str(x.get("label", "") if isinstance(x, dict) else x).strip()][:12]
+    return (repo, s("name")[:120], s("deadline")[:40], s("demo_url"),
+            s("post_url"), s("submission_url"), json.dumps(checklist),
+            s("next_action")[:240], time.time())
+
+def save_hackathon(d):
+    vals = _clean_hackathon(d)
     c = db()
     c.execute("INSERT OR REPLACE INTO hackathons VALUES(?,?,?,?,?,?,?,?,?)",
-              (repo, s("name")[:120], s("deadline")[:40],
-               s("demo_url"), s("post_url"),
-               s("submission_url"), json.dumps(checklist),
-               s("next_action")[:240], time.time()))
+              vals)
     c.commit(); c.close()
-    return get_hackathon(repo)
+    return get_hackathon(vals[0])
+
+def save_workspace_hackathon(workspace_id, d):
+    """A workspace's own hackathon row, keyed (workspace, exact repo).
+
+    Same repo in two workspaces keeps two separate rows; one user's
+    demo/deadline/checklist can never overwrite or leak into another's.
+    """
+    if not workspace_id:
+        raise ValueError("workspace required")
+    vals = _clean_hackathon(d)
+    c = db()
+    c.execute("INSERT OR REPLACE INTO workspace_hackathons"
+              " VALUES(?,?,?,?,?,?,?,?,?,?)", (workspace_id, *vals))
+    c.commit(); c.close()
+    return _exact_hackathon(workspace_hackathon_rows(workspace_id),
+                            vals[0])
 
 # --- connector flow: change -> wake -> scan/repro/patch -> digest dispatch ---
 # External sends NEVER happen without explicit approval of that dispatch.

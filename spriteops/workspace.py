@@ -174,6 +174,7 @@ def payload(user, workspace_id=None):
         " ORDER BY m.joined", (user["id"],)).fetchall()]
     c.close()
     return {"workspace": ws, "role": role, "members": members,
+            "hackathons": core.workspace_hackathon_rows(ws["id"]),
             "memories": memory.recall(ws["id"], 20),
             "invites": invites, "watchlist": watchlist,
             "approvals": approvals, "audit": audit, "workspaces": mine}
@@ -345,6 +346,10 @@ def act(user, body):
         return watch_add(user, body.get("repo"), ws_id)
     if action == "watch_remove":
         return watch_remove(user, body.get("repo"), ws_id)
+    if action == "hackathon_save":
+        ws, _ = _require(user, "member", ws_id)
+        core.save_workspace_hackathon(ws["id"], body)
+        return payload(user, ws["id"])
     if action == "approve":
         return decide_approval(user, body.get("id"), True, ws_id)
     if action == "reject":

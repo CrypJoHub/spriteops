@@ -231,9 +231,24 @@ class H(BaseHTTPRequestHandler):
         path = unquote(urlparse(self.path).path)
         if path == "/api/connectors": return self._send(200, core.connectors_catalog())
         if path == "/api/hackathon":
+            # Actor-scoped: owner sees global rows; a member sees only
+            # their workspace rows; anonymous only the public SpriteOps
+            # row. Exact repo match only, never another user's row.
+            actor = self._actor()
             qs = urllib.parse.parse_qs(urlparse(self.path).query)
-            return self._send(200, {"hackathon": core.get_hackathon((qs.get("repo") or [""])[0]),
-                                    "hackathons": core.state()["hackathons"]})
+            repo_q = (qs.get("repo") or [""])[0]
+            if actor["role"] == "owner":
+                rows = core.state()["hackathons"]
+            elif actor["role"] == "anonymous":
+                rows = [h for h in core.state()["hackathons"]
+                        if (h.get("repo") or "").lower()
+                        == core.SPRITEOPS_REPO.lower()]
+            else:
+                rows = core.workspace_hackathon_rows(
+                    actor.get("workspace_id"))
+            return self._send(200, {
+                "hackathon": core._exact_hackathon(rows, repo_q),
+                "hackathons": rows})
         if path == "/api/repo-meta":
             qs = urllib.parse.parse_qs(urlparse(self.path).query)
             try:

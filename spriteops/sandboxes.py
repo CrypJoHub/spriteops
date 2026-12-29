@@ -496,14 +496,35 @@ def _account_state(actor):
     return "No account connected · public repo read-only"
 
 
-def create_plan(actor, task, repo="CrypJoHub/spriteops", count=None,
+def create_plan(actor, task, repo=None, count=None,
                 ttl_minutes=None, budget_usd=None):
     if actor.get("role") == "anonymous" or not actor.get("scope"):
         raise PermissionError(
             "Anonymous is read-only. Sign in with WorkOS (your workspace) "
             "or connect GitHub to request ephemeral sandboxes.")
     task = _clean_task(task)
-    repo = str(repo or "CrypJoHub/spriteops").strip()
+    repo = str(repo or "").strip()
+    if not repo:
+        # No silent owner-repo fallback for other users: owner plans
+        # default to SpriteOps; members use their single workspace
+        # repo, otherwise they must name owner/name exactly.
+        if actor.get("role") == "owner":
+            repo = "CrypJoHub/spriteops"
+        else:
+            cands = core.workspace_watchlist_repos(
+                actor.get("workspace_id"))
+            if len(cands) == 1:
+                repo = cands[0]
+            elif len(cands) > 1:
+                raise ValueError(
+                    "Which repo? Your workspace watches "
+                    + ", ".join(cands)
+                    + " - name the exact owner/name for the sandboxes.")
+            else:
+                raise ValueError(
+                    "Name the repo as owner/name (or add one repo to "
+                    "your workspace watchlist) - I won't default to "
+                    "another user's repo.")
     if not _REPO.match(repo):
         raise ValueError("Repo must be owner/name.")
     prefs = get_preferences(actor)
