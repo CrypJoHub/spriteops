@@ -113,8 +113,14 @@ copied into sandbox disk, logs or UI, and secret-shaped env keys are
 refused. An unconnected provider is an honest blocked/fallback state, not a
 fake connection.
 
-What blocks an actual paid spawn today: approved spend budget is $0 and
-the platform clean-harness template is not ready yet. Count, TTL, budget
+Verified live 2026-12-29: clean harness Sprite + checkpoint configured,
+$0.50 approved budget, 1-sandbox/15-min plan forked the harness, cloned
+the repo, streamed logs and a real diff back, merge review saved, sandbox
+deleted; Fly month usage stayed $0.49 estimated (spend limit $1). Sandbox
+cards appear only after a plan is set, exactly the selected count. The
+Acting as Anonymous/Member/Owner pill is a sliding role preview — it
+restricts the UI per role but never escalates real permissions; the API
+enforces the signed-in role. Count, TTL, budget
 cap, approval requirement and account connection are per-workspace
 preferences, changeable and saved in the app (Runs > Sandboxes, admin/
 owner); new plans prefill from them. The harness template is platform-
