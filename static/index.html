@@ -1534,7 +1534,7 @@ const realLogs=()=>{const ev=DATA.events||[];
  if(!(DATA.runs||[]).length)lines.push('No events yet. Manual Wake runs a real watch.');
  return lines};
 const totals=()=>DATA.totals||{runs:(DATA.runs||[]).length,artifacts:(DATA.artifacts||[]).length,snapshots:(DATA.snapshots||[]).length,disk_bytes:0};
-const fmtBytes=b=>!b?'0 B':b<1024?b+' B':b<1048576?(b/1024).toFixed(1)+' KB':(b/1048576).toFixed(2)+' MB';
+const fmtBytes=b=>b==null?'unavailable':!b?'0 B':b<1024?b+' B':b<1048576?(b/1024).toFixed(1)+' KB':(b/1048576).toFixed(2)+' MB';
 function syncStrip(){const on=DATA.mode==='sprites-connector';
  const set=(id,v)=>{const e=document.getElementById(id);if(e)e.textContent=v};
  set('crumbRepo',repo()||'no repo watched yet');
@@ -1543,6 +1543,7 @@ function syncStrip(){const on=DATA.mode==='sprites-connector';
  const ph=(DATA.phase||{}).name;
  set('stripCost',ph==='sleeping'?'$0.00 while asleep':'Awake · see Fly dashboard')}
 let DATA={mode:'…',watchlist:[],runs:[],artifacts:[],snapshots:[],phase:{name:'sleeping'}};
+function fmtUsd(v){if(v==null||isNaN(v))return'unavailable';v=Number(v);return '$'+(Math.abs(v)<0.01?v.toFixed(4):v.toFixed(2))}
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let selectedRepo=sessionStorage.spriteopsRepo||'';
 const setSelectedRepo=r=>{selectedRepo=r||'';if(r)sessionStorage.spriteopsRepo=r};
@@ -1945,7 +1946,7 @@ connectors:{state:'done',title:'Connectors — Keys never touch the Sprite',sub:
 <div class="item"><b>Access policy</b><p>Name prefix spriteops. Every other Sprite is denied by default.</p><div class="meta"><span>Default</span><i>Deny</i></div></div>
 <div class="actions"><button class="btn" data-act="test">Test Connector</button></div></div>${flowCard()}</div>
 <div class="col"><div class="card"><h3>Connector Catalog</h3>
-<p class="conn-sub" id="connCount">136 connectors · connected first, then A–Z</p>
+<p class="conn-sub" id="connCount">Loading live catalog…</p>
 <div class="search">⌕ <input id="connSearch" placeholder="Search connectors…" aria-label="Search connectors" style="background:none;border:0;outline:0;font:inherit;width:80%"></div>
 <div id="connCatalog" aria-label="Connector catalog, scrollable">Loading catalog…</div></div></div>
 </div>`},
@@ -2659,7 +2660,7 @@ function renderSandboxes(d){
     <p class="sbx-line"><b>Harness:</b> ${esc(a.resource_name?('Coding harness · '+a.resource_name):'Coding harness · not created yet')}</p>
     <p class="sbx-line"><b>Repo:</b> ${esc(run.repo)} · ${esc(a.branch)}</p>
     <p class="sbx-line"><b>Account:</b> ${esc(a.account_state)}</p>
-    <p class="sbx-line"><b>Budget:</b> $${Number(a.spent_usd||0).toFixed(2)} / $${perCap.toFixed(2)} · <b>TTL:</b> ${esc(ttlLeft)}</p>
+    <p class="sbx-line"><b>Budget:</b> ${fmtUsd(a.spent_usd||0)} / $${perCap.toFixed(2)} · <b>TTL:</b> ${esc(ttlLeft)}</p>
     <div class="sbx-bar"><i style="width:${pct}%"></i></div>
     ${a.error?`<p class="sbx-block">${esc(a.error)}</p>`:''}
     ${a.logs&&a.logs.length?`<div class="sbx-log">${esc(a.logs.join('\n'))}</div>`:'<div class="sbx-log sbx-log-empty">No logs yet — nothing has run.</div>'}
@@ -2686,7 +2687,7 @@ function renderSandboxes(d){
     <li>Each forks the clean platform coding harness into its own ephemeral sandbox; free brain writes the patch inside, parent only orchestrates. Public or user-authorized accessible repo only; no push/PR.</li>
     <li>Accounts are scoped OAuth/vault grants per user — local sessions/cookies are never copied into a sandbox.</li>
    </ul>
-   <p class="sbx-meta">${esc(run.repo)} · TTL ${run.ttl_minutes} min (${esc(ttlLeft)}) · cap $${Number(run.budget_usd).toFixed(2)} · est $${Number(run.estimate_usd).toFixed(4)} · spent $${Number(run.spent_usd||0).toFixed(4)}</p>
+   <p class="sbx-meta">${esc(run.repo)} · TTL ${run.ttl_minutes} min (${esc(ttlLeft)}) · cap $${Number(run.budget_usd).toFixed(2)} · est $${Number(run.estimate_usd).toFixed(4)} · spent ${fmtUsd(run.spent_usd||0)}</p>
    ${blockerLine(run.blockers)}
    ${ri===0?controls:''}
    <div class="actions">${approveBtn}${rejectBtn}
@@ -2838,13 +2839,13 @@ function consolidate(name){
  const _needs=(window._me&&window._me.user?0:1)+(DATA.artifacts.some(a=>a.kind==='digest')?1:0)+_pend;
  const _snap=snapFor(repo());
  const HSTATS={
-  overview:[['Needs you',_needs+' action'+(_needs===1?'':'s'),'hot'],['Brain','Free tier'],['Spent','$0.00'],['Next wake','Webhook']],
-  watchlist:[['Watching',DATA.watchlist.length+' repo'+(DATA.watchlist.length===1?'':'s')],['Open items',String(openCount(repo()))],['Last snapshot',_snap?fmtTs(_snap.ts).split(',')[0]:'—'],['Next wake','Webhook']],
-  runs:[['Runs',String(totals().runs)],['Artifacts',String(totals().artifacts)],['Spent','$0.00'],['State',phaseLabel()]],
+  overview:[['Needs you',_needs+' action'+(_needs===1?'':'s'),'hot'],['Brain',(DATA.brain&&DATA.brain.configured)?'Free tier':'unavailable'],['Model spent',fmtUsd((DATA.spend||{}).model_usd)],['Next wake',DATA.webhook_configured?'Webhook':'Manual / voice']],
+  watchlist:[['Watching',DATA.watchlist.length+' repo'+(DATA.watchlist.length===1?'':'s')],['Open items',String(openCount(repo()))],['Last snapshot',_snap?fmtTs(_snap.ts).split(',')[0]:'—'],['Next wake',DATA.webhook_configured?'Webhook':'Manual / voice']],
+  runs:[['Runs',String(totals().runs)],['Artifacts',String(totals().artifacts)],['Sandbox spent',fmtUsd((DATA.spend||{}).sandbox_usd)],['State',phaseLabel()]],
   digest:[['Status',DATA.artifacts.some(a=>a.kind==='digest')?'Awaiting review':'No digest yet'],['Repo',digestRepo().split('/').pop()||'—'],['Open items',String(openCount(digestRepo()))],['Saved',DATA.artifacts.find(a=>a.kind==='digest')?fmtTs(DATA.artifacts.find(a=>a.kind==='digest').ts).split(',')[0]:'—']],
   artifacts:[['Artifacts',String(totals().artifacts)],['Disk',fmtBytes(totals().disk_bytes)],['Runs',String(totals().runs)],['State',phaseLabel()]],
-  connectors:[['GitHub',window._me&&window._me.user?esc(window._me.user):'Not connected'],['Catalog',window._cat?String(window._cat.connectors.length):'136'],['Policy','Deny by default'],['Spent','$0.00']],
-  settings:[['Brain','Free tier'],['Spent','$0.00'],['Cap','$0 · free only'],['State',phaseLabel()]]};
+  connectors:[['GitHub',window._me&&window._me.user?esc(window._me.user):'Not connected'],['Catalog',window._cat?String(window._cat.connectors.length):'unavailable'],['Policy','Deny by default'],['Model spent',fmtUsd((DATA.spend||{}).model_usd)]],
+  settings:[['Brain',(DATA.brain&&DATA.brain.configured)?'Free tier':'unavailable'],['Model spent',fmtUsd((DATA.spend||{}).model_usd)],['Sandbox spent',fmtUsd((DATA.spend||{}).sandbox_usd)],['Fly month','unavailable']]};
  stats.innerHTML=(HSTATS[name]||[]).map(x=>`<span><small>${x[0]}</small><b class="${x[2]||''}">${x[1]}</b></span>`).join('');
  stats.style.display='';
  const _talk2=document.getElementById('talkCard');
@@ -2988,7 +2989,7 @@ function consolidate(name){
    guard.appendChild(bs);
    fetch('/api/brain').then(r=>r.json()).then(b=>{
     const p=(b.providers||[])[0];
-    bs.innerHTML=`<div class="sys-kv"><i class="on"></i><span>Brain</span><b>${b.configured?'Free tier':'Not connected'}</b></div><div class="sys-kv"><i></i><span>Spent / cap</span><b>$0.00 / $${esc(b.spend_cap_usd)}${b.free_only?' · free only':''}</b></div><div class="sys-kv"><i></i><span>Build budget</span><b>$0 · approval first</b></div>`;
+    const _sp=DATA.spend||{};bs.innerHTML=`<div class="sys-kv"><i class="on"></i><span>Brain</span><b>${b.configured?'Free tier':'Not connected'}</b></div><div class="sys-kv"><i></i><span>Model/builder spent / cap</span><b>${fmtUsd(_sp.model_usd)} / $${esc(b.spend_cap_usd)}${b.free_only?' · free only':''}</b></div><div class="sys-kv"><i></i><span>Sandbox metered spent</span><b>${fmtUsd(_sp.sandbox_usd)}</b></div><div class="sys-kv"><i></i><span>Fly usage this month</span><b>unavailable in-Sprite · Fly dashboard</b></div><div class="sys-kv"><i></i><span>Build budget</span><b>${fmtUsd(DATA.build_budget_usd)} · approval first</b></div>`;
    }).catch(()=>{bs.innerHTML='<div class="kv"><span>Brain</span><b>status unavailable</b></div>'});
   }
   const _lw3=el('div','colv2');_lw3.appendChild(byTitle('guardrails'));_lw3.appendChild(flyCard());left=_lw3;
