@@ -71,7 +71,7 @@ class FakeTransport:
 def wait_status(actor, run_id, statuses, timeout=15):
     deadline = time.time() + timeout
     while time.time() < deadline:
-        run = sandboxes.payload(actor, run_id)["runs"][0]
+        data = sandboxes.payload(actor, run_id); run = (data["runs"] or data["history"])[0]
         if run["status"] in statuses:
             return run
         time.sleep(0.05)
@@ -167,13 +167,14 @@ class SandboxTest(unittest.TestCase):
             self.assertTrue(a["grant_ref"].startswith("grant_"))
         # Merge review saves an artifact; approve never pushes.
         out = sandboxes.merge_review(ADMIN, run_id, approve_merge=True)
-        self.assertEqual(out["runs"][0]["status"], "merge_approved")
+        self.assertEqual(out["runs"], []); self.assertEqual(out["history"][0]["status"], "merge_approved")
         self.assertIn("merge_artifact", out)
         # Stop/delete revokes grants.
         out = sandboxes.stop_delete(ADMIN, run_id)
+        self.assertEqual(out["runs"], [])
         self.assertTrue(all(a["status"] == "deleted"
                             and not a["grant_ref"]
-                            for a in out["runs"][0]["agents"]))
+                            for a in out["history"][0]["agents"]))
         self.assertEqual(len(self.fake.deleted), 3)
 
     def test_failure_retry_pause_collect(self):
@@ -209,10 +210,41 @@ class SandboxTest(unittest.TestCase):
             sandboxes._set_agent(a["id"], status="running")
         reaped = sandboxes.reap_due()
         self.assertIn(run_id, reaped)
-        run = sandboxes.payload(OWNER, run_id)["runs"][0]
+        run = sandboxes.payload(OWNER, run_id)["history"][0]
         self.assertEqual(run["status"], "expired")
         self.assertTrue(all(a["status"] == "deleted"
                             for a in run["agents"]))
+
+    def test_finished_runs_collapse_to_history_no_litter(self):
+        # Many finished runs must not litter the main section.
+        for i in range(12):
+            d = sandboxes.create_plan(OWNER, f"history litter task {i}",
+                                      repo="acme/app", count=1)
+            sandboxes._set_run(d["runs"][0]["id"],
+                               status=("deleted" if i % 3 == 0 else
+                                       "rejected" if i % 3 == 1 else
+                                       "merge_approved"))
+        active = sandboxes.create_plan(OWNER, "still active task",
+                                       repo="acme/app", count=2)
+        data = sandboxes.payload(OWNER)
+        self.assertTrue(all(r["status"] in sandboxes.MAIN_STATUSES
+                            for r in data["runs"]))
+        self.assertIn(active["runs"][0]["id"],
+                      [r["id"] for r in data["runs"]])
+        self.assertGreaterEqual(data["history_count"], 12)
+        self.assertTrue(all(r["status"] in sandboxes.HISTORY_STATUSES
+                            for r in data["history"]))
+        # Diff/audit retained in history; clear is admin/owner only and
+        # never touches the active run or another workspace.
+        with self.assertRaises(PermissionError):
+            sandboxes.clear_history(MEMBER)
+        spend_before = sandboxes.spend_total(OWNER)
+        out = sandboxes.act(OWNER, {"action": "clear_history"})
+        self.assertGreaterEqual(out["cleared_history"], 12)
+        self.assertEqual(out["history"], [])
+        self.assertIn(active["runs"][0]["id"],
+                      [r["id"] for r in out["runs"]])
+        self.assertEqual(sandboxes.spend_total(OWNER), spend_before)
 
     def test_secret_refusal_and_redaction(self):
         with self.assertRaises(ValueError):
