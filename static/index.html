@@ -1851,7 +1851,7 @@ watchlist:{state:'searching',title:'Watchlist — She knows what changed',sub:'E
 <div class="kv"><span>Last snapshot (this repo)</span><b>${snapFor(repo())?esc(fmtTs(snapFor(repo()).ts)):'—'}</b></div><div class="kv"><span>Snapshots total</span><b>${totals().snapshots}</b></div></div></div>
 <div class="col"><div class="card"><h3>Wake Triggers</h3>
 <div class="item"><b>Manual</b><p>Scan Now wakes her immediately for the selected repo.</p><div class="meta"><span>This page</span><i>Ready</i></div></div>
-<div class="item"><b>Webhook</b><p>Register it in the repo's GitHub webhook settings with the SPRITEOPS_WEBHOOK_SECRET as the webhook secret; unsigned webhooks are rejected.</p><div class="meta"><span>/api/webhook</span><i>Endpoint ready</i></div></div>
+<div class="item"><b>Webhook</b><p>Register it in the repo's GitHub webhook settings with the operator-configured webhook secret; unsigned webhooks are rejected.</p><div class="meta"><span>/api/webhook</span><i>Endpoint ready</i></div></div>
 <div class="item"><b>Schedule</b><p>Tick endpoint re-checks every watched repo. No Sprite automation schedule is set yet.</p><div class="meta"><span>/api/tick</span><i>Not scheduled</i></div></div></div></div>
 </div>`},
 runs:{state:'repro',title:'Runs — Every wake, accounted for',sub:'Wake, search, reproduce, write, sleep · each phase logged',html:`<div class="grid">
