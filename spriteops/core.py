@@ -848,24 +848,26 @@ def _submission_draft(st, style="", shorter=False):
                 "She sleeps to zero, wakes on trigger, watches your GitHub "
                 "repos and connectors, diffs what changed, drafts digests "
                 "and build-in-public posts, builds and deploys inside "
-                "prepaid caps, and remembers each workspace's preferences. "
+                "prepaid caps, plans ephemeral subagent sandboxes "
+                "with per-workspace count/TTL/budget preferences, and "
+                "remembers each workspace's preferences. "
                 f"Live: {demo} · Code: github.com/{repo} · "
                 "Built for Fly.io Hack-mas with WorkOS sign-in, per-user "
                 "workspaces, roles and approvals.")
     return f"""Title: SpriteOps — The Autonomous DevOps & Build Agent on Fly Sprites
 
-Description: SpriteOps is a persistent personal agent living on a Fly.io Sprite. She sleeps to zero and wakes on HTTP, voice, or a repo trigger, then does real work: she watches GitHub repos through Fly connectors, diffs issues and pull requests against snapshots on her persistent disk, writes digests and build-in-public drafts, runs isolated repros, and builds and deploys sites and services inside prepaid Agent Plan caps — never spending or paying without the owner's approval.
+Description: SpriteOps is a persistent personal agent living on a Fly.io Sprite. She sleeps to zero and wakes on HTTP, voice, or a repo trigger, then does real work: she watches GitHub repos through Fly connectors, diffs issues and pull requests against snapshots on her persistent disk, writes digests and build-in-public drafts, runs isolated repros, plans ephemeral subagent sandboxes (approval-gated, per-workspace count/TTL/budget preferences, merge review, never auto-merge), and builds and deploys sites and services inside prepaid Agent Plan caps — never spending or paying without explicit approval.
 
 What makes her different: state lives on the Sprite disk, so she remembers watchlists, runs, artifacts, hackathon checklists, and each workspace's preferences and corrections across sleeps. WorkOS sign-in gives every user their own workspace with roles, invites and approvals; anonymous visitors get a read-only demo, members act inside their workspace, and global controls stay owner-only. Talk to her hands-free, watch Live Agent Logs, or toggle Sweater Mode.
 
 Links: Live {demo} · Code github.com/{repo}
 Deadline: {deadline}
 
-Demo script (60-90s): 1) Wake her and ask what changed. 2) Ask for a submission draft — she writes and saves it. 3) Ask her to build a website — plan, caps, deploy, live URL. 4) Sign in with WorkOS — own workspace, roles, memory. 5) Sleep — idle cost zero.
+Demo script (60-90s): 1) Cold Sprite wakes. 2) Wake & watch a repo — digest diffs, no spam on re-wake. 3) Runs → Sandboxes — plan subagents, approval gate, honest blocked state while spend/harness are not approved/ready. 4) Ask for a submission draft — she writes and saves it. 5) Sweater toggle, then sleep — idle cost zero.
 
 Post draft: I built SpriteOps for Fly.io Hack-mas: a personal agent on a Fly Sprite that sleeps to zero, wakes to watch my repos, drafts my updates, builds inside prepaid caps, and remembers what I teach her. Live: {demo} #Hackmas @flydotio
 
-Status: DRAFT only — not posted, not submitted. Your approval needed before either."""
+Status: DRAFT only — not posted, not submitted. Approval needed before either. Remaining: record demo, publish post tagging @flydotio, submit before deadline."""
 
 def _write_fallback(q_raw):
     topic = re.sub(r"^\s*(please\s+)?(make|write|draft|create|compose)\s+(me\s+)?(a\s+|an\s+|the\s+)?",
@@ -1162,10 +1164,10 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
         # parrot its labels as if they were the remaining tasks.
         return done("Still to do before submission: record the 60-90s "
                     "demo; publish the public post tagging @flydotio "
-                    "(your approval first); submit before 2 Jan 2027, "
+                    "(approval first); submit before 2 Jan 2027, "
                     "09:00 WAT. Already done: public code repo synced "
                     "and submission draft written on request. Nothing "
-                    "gets posted or submitted without your approval.")
+                    "gets posted or submitted without approval.")
     _shorter = bool(re.search(r"\b(shorter|more concise|condense|trim it)\b", q))
     _is_sub_draft = bool(re.search(
         r"\b(draft|write|make|create|prepare)\b", q) and re.search(
