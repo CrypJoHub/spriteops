@@ -82,6 +82,13 @@ class AskTruth(unittest.TestCase):
         r = core.ask("stop the sandboxes", actor_role="anonymous")
         self.assertEqual(r["action"], "sandboxes")
 
+    def test_submission_draft_flow_in_sync(self):
+        a = self.ask("make a draft for the SpriteOps submission")
+        self.assertIn("ephemeral subagent sandboxes", a)
+        self.assertIn("per-workspace count/TTL/budget", a)
+        self.assertIn("not posted, not submitted", a)
+        self.assertNotIn("SPRITEOPS_", a)
+
     def test_anonymous_sandbox_status_summary(self):
         a = self.ask("sandbox status")
         self.assertIn("read-only", a)
