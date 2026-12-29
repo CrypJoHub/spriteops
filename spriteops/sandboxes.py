@@ -8,10 +8,14 @@ running the harness image. The harness runs inside the sandbox; the
 parent only orchestrates, streams logs/results back, collects diffs for
 review, and deletes the sandbox at TTL/budget hard-stop.
 
-Money guardrail: building this feature is not spend approval. Actual
-spawn requires the owner build budget (SPRITEOPS_BUILD_BUDGET_USD) to
-cover the estimate, Agent Plan caps to allow it, and a clean harness
-checkpoint to be configured. Otherwise the run lands in a real
+Preference model (mass users): default count, TTL, budget cap,
+approval requirement and account connection are per-workspace
+preferences, changeable in the app and saved per workspace. The clean
+harness template is platform-preconfigured by the operator, never
+something each user configures. Money guardrail: building this feature
+is not spend approval. Actual spawn requires an approved workspace
+budget covering the estimate, Agent Plan caps to allow it, and the
+platform harness template to be ready. Otherwise the run lands in a real
 ``blocked`` state with the exact reason and next step. Nothing is
 simulated as running, no payment is executed, and no local
 subscription session/cookie/token is ever copied into a sandbox:
@@ -81,7 +85,11 @@ def _db():
       line TEXT);
     CREATE TABLE IF NOT EXISTS sandbox_audit(
       id INTEGER PRIMARY KEY, run_id TEXT, scope TEXT, actor TEXT,
-      action TEXT, detail TEXT, ts REAL);""")
+      action TEXT, detail TEXT, ts REAL);
+    CREATE TABLE IF NOT EXISTS sandbox_preferences(
+      scope TEXT PRIMARY KEY, count INTEGER, ttl_minutes INTEGER,
+      budget_usd REAL, require_approval INTEGER, updated REAL,
+      updated_by TEXT);""")
     return c
 
 
@@ -118,6 +126,74 @@ def _ws_role(actor):
 
 def _can_approve(actor):
     return _RANK.get(_ws_role(actor), -1) >= _RANK["admin"]
+
+
+DEFAULT_PREFERENCES = {"count": 3, "ttl_minutes": 30, "budget_usd": 1.0,
+                       "require_approval": True}
+
+
+def _pref_scope(actor):
+    return actor.get("workspace_id") or actor.get("scope")
+
+
+def get_preferences(actor):
+    """Saved per-workspace sandbox defaults (in-app preferences)."""
+    prefs = dict(DEFAULT_PREFERENCES)
+    scope = _pref_scope(actor or {})
+    saved = False
+    if scope:
+        c = _db()
+        row = c.execute("SELECT * FROM sandbox_preferences WHERE scope=?",
+                        (scope,)).fetchone()
+        c.close()
+        if row:
+            saved = True
+            prefs.update(count=row["count"],
+                         ttl_minutes=row["ttl_minutes"],
+                         budget_usd=row["budget_usd"],
+                         require_approval=bool(row["require_approval"]))
+    prefs["editable"] = _can_approve(actor or {})
+    prefs["account_state"] = _account_state(actor or {})
+    prefs["saved"] = saved
+    return prefs
+
+
+def save_preferences(actor, count=None, ttl_minutes=None, budget_usd=None,
+                     require_approval=None):
+    if actor.get("role") == "anonymous" or not _pref_scope(actor):
+        raise PermissionError(
+            "Sign in to save sandbox preferences for your workspace.")
+    if not _can_approve(actor):
+        raise PermissionError(
+            "Changing workspace sandbox preferences needs admin/owner; "
+            "members can still pick count/TTL/budget per run.")
+    cur = get_preferences(actor)
+    count = cur["count"] if count is None else int(count)
+    ttl_minutes = cur["ttl_minutes"] if ttl_minutes is None \
+        else int(ttl_minutes)
+    budget_usd = cur["budget_usd"] if budget_usd is None \
+        else float(budget_usd)
+    require_approval = cur["require_approval"] \
+        if require_approval is None else bool(require_approval)
+    if count not in (1, 2, 3):
+        raise ValueError("Default sandboxes must be 1, 2 or 3.")
+    if ttl_minutes not in TTL_CHOICES:
+        raise ValueError("Default TTL must be 15, 30 or 60 minutes.")
+    if budget_usd not in BUDGET_CHOICES:
+        raise ValueError("Default budget cap must be $0.50, $1.00 or $2.00.")
+    c = _db()
+    c.execute("INSERT OR REPLACE INTO sandbox_preferences VALUES"
+              "(?,?,?,?,?,?,?)",
+              (_pref_scope(actor), count, ttl_minutes, budget_usd,
+               int(require_approval), time.time(),
+               str(actor.get("actor_id") or actor.get("email") or "")[:120]))
+    c.commit(); c.close()
+    core.log_activity("sandbox-preferences",
+                      f"defaults {count} sandboxes, TTL {ttl_minutes}m, "
+                      f"cap ${budget_usd:.2f}, approval "
+                      f"{'required' if require_approval else 'not required'}",
+                      "done")
+    return payload(actor)
 
 
 def _visible(actor, run):
@@ -212,31 +288,26 @@ def blockers_for(count, ttl_minutes, budget_usd, usage=None):
                    f"${budget_usd:.2f}")
     if _builder.budget_usd() < est:
         out.append(
-            f"spend approval needed: owner build budget is "
-            f"${_builder.budget_usd():.2f}, estimate is ${est:.2f}. "
-            "Sethman approved building the feature, not spending. Next "
-            "step: owner explicitly approves the spend and sets "
-            "SPRITEOPS_BUILD_BUDGET_USD to at least the estimate, with "
-            "prepaid credit covering it (keeping the $1 reserve).")
+            f"spend approval needed: approved workspace/platform budget "
+            f"is ${_builder.budget_usd():.2f}, estimate is ${est:.2f}. "
+            "Budget cap, TTL and count are workspace preferences you can "
+            "change in the app; actually spending still needs explicit "
+            "approval and prepaid credit covering it (keeping the $1 "
+            "reserve). Nothing was charged.")
     if cfg["transport"] == "machine":
-        if not cfg["fly_api_token_configured"]:
-            out.append("FLY_API_TOKEN is not set on the Sprite, so the "
-                       "Machines API path is locked")
-        if not cfg["machine_image"]:
-            out.append("SPRITEOPS_SANDBOX_MACHINE_IMAGE is not configured "
-                       "(harness image for Machine sandboxes)")
+        if not cfg["fly_api_token_configured"] or not cfg["machine_image"]:
+            out.append("platform harness template is not ready yet "
+                       "(operator setup, not a user setting); sandboxes "
+                       "cannot spawn until the platform enables it")
     else:
-        if not cfg["fly_token_configured"]:
-            out.append("scoped Fly Sprites token is not configured on "
-                       "the Sprite (FLY_SPRITES_TOKEN)")
-        if not cfg["harness_sprite"] or not cfg["harness_checkpoint"]:
+        if not cfg["fly_token_configured"] or not cfg["harness_sprite"] \
+                or not cfg["harness_checkpoint"]:
             out.append(
-                "clean harness checkpoint not configured: set "
-                "SPRITEOPS_SANDBOX_HARNESS_SPRITE and "
-                "SPRITEOPS_SANDBOX_HARNESS_CHECKPOINT to a dedicated "
-                "harness Sprite/checkpoint. Sandboxes never fork the "
-                "parent SpriteOps Sprite, because a fork copies its "
-                "services/config and could carry owner secrets.")
+                "platform harness template is not ready yet (operator "
+                "setup, not a user setting): sandboxes fork a clean "
+                "platform harness, never the parent SpriteOps Sprite, "
+                "because a fork copies its services/config and could "
+                "carry owner secrets.")
     usage = usage if usage is not None else _safe_usage()
     sprites = usage.get("sprites")
     if sprites is None:
@@ -288,6 +359,15 @@ def capability(actor=None):
         "role": (actor or {}).get("role") or "anonymous",
         "workspace_role": _ws_role(actor or {}),
         "can_approve": _can_approve(actor or {}),
+        "preferences": get_preferences(actor or {}),
+        "preference_model": (
+            "Count, TTL, budget cap, approval requirement and account "
+            "connection are per-workspace preferences, changeable in "
+            "the app. The clean harness template is platform-"
+            "preconfigured; users never configure checkpoints or env."),
+        "platform_harness_ready": bool(cfg["harness_sprite"]
+                                       and cfg["harness_checkpoint"])
+        or bool(cfg["machine_image"]),
     }
 
 
@@ -416,8 +496,8 @@ def _account_state(actor):
     return "No account connected · public repo read-only"
 
 
-def create_plan(actor, task, repo="CrypJoHub/spriteops", count=3,
-                ttl_minutes=30, budget_usd=1.0):
+def create_plan(actor, task, repo="CrypJoHub/spriteops", count=None,
+                ttl_minutes=None, budget_usd=None):
     if actor.get("role") == "anonymous" or not actor.get("scope"):
         raise PermissionError(
             "Anonymous is read-only. Sign in with WorkOS (your workspace) "
@@ -426,16 +506,22 @@ def create_plan(actor, task, repo="CrypJoHub/spriteops", count=3,
     repo = str(repo or "CrypJoHub/spriteops").strip()
     if not _REPO.match(repo):
         raise ValueError("Repo must be owner/name.")
-    count = max(1, min(MAX_CONCURRENT, int(count or 3)))
-    ttl_minutes = int(ttl_minutes or 30)
+    prefs = get_preferences(actor)
+    count = max(1, min(MAX_CONCURRENT,
+                       int(count if count is not None else prefs["count"])))
+    ttl_minutes = int(ttl_minutes if ttl_minutes is not None
+                      else prefs["ttl_minutes"])
     if ttl_minutes not in TTL_CHOICES:
         raise ValueError("TTL must be 15, 30 or 60 minutes.")
-    budget_usd = float(budget_usd or 1.0)
+    budget_usd = float(budget_usd if budget_usd is not None
+                       else prefs["budget_usd"])
     if budget_usd not in BUDGET_CHOICES:
         raise ValueError("Budget cap must be $0.50, $1.00 or $2.00.")
     assignments = split_task(task, count)
     est = estimate(count, ttl_minutes)
-    status = "planned" if _can_approve(actor) else "pending_approval"
+    status = "planned" if (_can_approve(actor)
+                           or not prefs["require_approval"]) \
+        else "pending_approval"
     run_id = "sbx_" + secrets.token_urlsafe(9)
     now = time.time()
     blockers = blockers_for(count, ttl_minutes, budget_usd)
@@ -606,12 +692,13 @@ def _remember_lesson(run, outcome):
             "lesson")
 
 
-def approve(actor, run_id):
+def approve(actor, run_id, _auto=False):
     run = _get_run(actor, run_id)
-    if not _can_approve(actor):
+    if not _can_approve(actor) and not _auto:
         raise PermissionError(
             "Viewer/member requests need workspace admin/owner approval "
-            "before anything spins up.")
+            "before anything spins up. (Workspace admins can change "
+            "the approval preference in the app.)")
     if run["status"] not in ("planned", "pending_approval", "blocked"):
         raise ValueError(f"Run is {run['status']}; nothing to approve.")
     blockers = blockers_for(run["count"], run["ttl_minutes"],
@@ -880,10 +967,21 @@ def act(actor, body):
         raise ValueError("JSON body must be an object.")
     action = str(body.get("action") or "")
     if action in ("plan", "request", "create"):
-        return create_plan(actor, body.get("task"), body.get("repo"),
-                           body.get("count") or 3,
-                           body.get("ttl_minutes") or 30,
-                           body.get("budget_usd") or 1.0)
+        data = create_plan(actor, body.get("task"), body.get("repo"),
+                           body.get("count"), body.get("ttl_minutes"),
+                           body.get("budget_usd"))
+        # Workspace preference: approval not required -> member plans
+        # proceed to the same budget/platform blocker check immediately.
+        if not get_preferences(actor)["require_approval"] \
+                and data["runs"] and data["runs"][0]["status"] == "planned" \
+                and _RANK.get(_ws_role(actor), -1) >= _RANK["member"]:
+            return approve(actor, data["runs"][0]["id"], _auto=True)
+        return data
+    if action in ("save_preferences", "preferences"):
+        return save_preferences(actor, body.get("count"),
+                                body.get("ttl_minutes"),
+                                body.get("budget_usd"),
+                                body.get("require_approval"))
     if action in ("approve", "spawn"):
         return approve(actor, body.get("run_id"))
     if action == "reject":

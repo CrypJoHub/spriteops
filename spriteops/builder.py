@@ -93,7 +93,7 @@ def plan_build(request, usage=None):
     budget = budget_usd()
     if plan["est_cost_usd"] > budget:
         blocks.append(f"estimated ${plan['est_cost_usd']:.2f} over build budget "
-                      f"${budget:.2f} (owner sets SPRITEOPS_BUILD_BUDGET_USD)")
+                      f"${budget:.2f} (spend approval needed; budget is a workspace preference)")
     credit = usage.get("credit_usd")
     if credit is not None and plan["est_cost_usd"] > max(0.0, credit - 1.0):
         blocks.append("prepaid credit too low (keeping $1 reserve); top-up needs "

@@ -582,7 +582,9 @@ class H(BaseHTTPRequestHandler):
                 core.log_event("fly", f"Fly action {body.get('action','')} by owner")
                 return self._send(200, {"ok": True, "action": body.get("action", ""), "result": result})
             if path == "/api/build/plan":
-                if not self._require(actor, "member"): return
+                # Plan only: no execution, no owner data. Anonymous
+                # gets the same plan-only answer Ask gives.
+                pass
                 return self._send(200, core.plan_build(
                     body.get("request", ""), actor["github"],
                     actor_role=actor["role"]))

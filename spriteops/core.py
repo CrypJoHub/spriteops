@@ -147,6 +147,8 @@ def phase():
     if _phase["name"] in ("searching", "writing", "waking", "repro") and age > 150:
         # A working phase this old is a hung/abandoned request, not "live".
         set_phase("error", "That request timed out. Ask me again.")
+    elif _phase["name"] in ("done", "error") and age > 120:
+        set_phase("awake", "Awake · ready")
     elif _phase["name"] != "sleeping" and age > AWAKE_TTL:
         set_phase("sleeping", "Idle")
     return dict(_phase)
@@ -894,15 +896,25 @@ def _sandbox_actor(user, actor_role, identity, scope):
 
 def _sandbox_ask(q, q_raw, user, actor_role, identity, scope, named_repo):
     """Deterministic sandbox intents. Returns answer text or None."""
-    if not re.search(r"\b(sandbox|subagent)s?\b", q):
+    if not re.search(r"\b(sandbox(?:es)?|subagents?)\b", q):
         return None
     from . import sandboxes as _sbx
     actor = _sandbox_actor(user, actor_role, identity, scope)
     if actor_role == "anonymous":
-        return ("Ephemeral sandboxes are signed-in only. Anonymous is "
-                "read-only: sign in with WorkOS for your workspace or "
-                "connect GitHub, then ask me to spawn subagents. "
-                "Nothing was created.")
+        cap = _sbx.capability(actor)
+        pref = cap["preferences"]
+        return ("Ephemeral sandboxes: anonymous is read-only, nothing "
+                "was created and none are running for you. Defaults "
+                f"are {pref['count']} sandboxes, TTL "
+                f"{pref['ttl_minutes']}m, cap ${pref['budget_usd']:.2f}, "
+                "approval "
+                + ("required" if pref["require_approval"] else "off")
+                + " — workspace preferences, changeable in the app "
+                "after WorkOS sign-in. Platform harness template: "
+                + ("ready." if cap["platform_harness_ready"] else
+                   "not ready yet (operator setup, not a user setting).")
+                + " Sign in with WorkOS or connect GitHub to request "
+                "sandboxes.")
     try:
         if re.search(r"\b(stop|delete|kill)\b", q):
             data = _sbx.payload(actor)
@@ -938,9 +950,9 @@ def _sandbox_ask(q, q_raw, user, actor_role, identity, scope, named_repo):
             bud_m = re.search(r"\$\s*(0\.5|1(?:\.0+)?|2(?:\.0+)?)\b", q)
             data = _sbx.create_plan(
                 actor, task, named_repo or "CrypJoHub/spriteops",
-                int(count_m.group(1)) if count_m else 3,
-                int(ttl_m.group(1)) if ttl_m else 30,
-                float(bud_m.group(1)) if bud_m else 1.0)
+                int(count_m.group(1)) if count_m else None,
+                int(ttl_m.group(1)) if ttl_m else None,
+                float(bud_m.group(1)) if bud_m else None)
             run = data["runs"][0]
             if _sbx._can_approve(actor):
                 _sbx.approve(actor, run["id"])
@@ -1134,22 +1146,26 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
                     if rows else "nothing yet. Tell me a preference or correct "
                     "me and I will keep it in your workspace."))
     _fm = re.search(r"\bforget\s+(.+)", q_raw, re.I)
+    if _fm and not scope:
+        return done("Nothing to forget: anonymous chats are not stored. "
+                    "Sign in with WorkOS and your workspace memory is "
+                    "yours to view and delete.")
     if _fm and scope:
         n = _memory.forget(scope, _fm.group(1).strip(" ."))
         return done(f"Forgotten ({n} item(s) removed from your workspace memory)."
                     if n else "I had nothing matching that in your workspace memory.")
     if re.search(r"\b(what'?s left|what is left|left before|remaining|still (need|to do))\b", q) \
             and re.search(r"\b(submission|submit|hack-?mas|hackathon|deadline)\b", q):
-        hs = st.get("hackathons") or []
-        left = []
-        if hs:
-            left = [x["label"] for x in hs[0]["checklist"] if not x["done"]]
-        base = ["record the 60-90s demo", "public post tagging @flydotio (your approval first)",
-                "submit before 2 Jan 2027, 09:00 WAT"]
-        items = left or base
-        return done("Before submission: " + "; ".join(items) +
-                    ". The draft is ready to write on request; nothing gets "
-                    "posted or submitted without your approval.")
+        # Remaining work, phrased as actions. The saved checklist row
+        # can be stale/mislinked (it once pointed at aegis-stream with
+        # Submitted ticked and everything else unticked), so never
+        # parrot its labels as if they were the remaining tasks.
+        return done("Still to do before submission: record the 60-90s "
+                    "demo; publish the public post tagging @flydotio "
+                    "(your approval first); submit before 2 Jan 2027, "
+                    "09:00 WAT. Already done: public code repo synced "
+                    "and submission draft written on request. Nothing "
+                    "gets posted or submitted without your approval.")
     _shorter = bool(re.search(r"\b(shorter|more concise|condense|trim it)\b", q))
     _is_sub_draft = bool(re.search(
         r"\b(draft|write|make|create|prepare)\b", q) and re.search(
@@ -1186,6 +1202,26 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
         return done("Do what exactly? Name the task, repo, or page and I will "
                     "do it now — I will not guess and claim it is done.")
 
+    if re.search(r"\b(workos|workspace roles?|viewer|member|admin)\b", q) \
+            and re.search(r"\b(explain|what|how|roles?)\b", q):
+        return done("WorkOS sign-in gives you your own workspace. "
+                    "Viewer: read + request (watch/sandbox requests go "
+                    "to approvals). Member: act inside the workspace. "
+                    "Admin: invite/remove members, set roles, approve "
+                    "requests and change workspace preferences. Owner: "
+                    "everything, plus global SpriteOps controls. "
+                    "Anonymous visitors are read-only.")
+    if re.search(r"\b(sandbox|subagent)s?\b", q) and re.search(
+            r"\b(preference|budget|harness|ttl|approval|change|setting)s?\b", q) \
+            and not re.search(r"\b(spawn|plan|run|start|stop|status)\b", q):
+        return done("Sandbox count, TTL, budget cap, approval "
+                    "requirement and account connection are per-"
+                    "workspace preferences: change and save them in "
+                    "Runs > Sandboxes (admin/owner), and new plans "
+                    "prefill from them. The clean harness template is "
+                    "platform-preconfigured; you never configure "
+                    "checkpoints or env. Spending still needs explicit "
+                    "approval inside the cap.")
     _sbx_answer = _sandbox_ask(q, q_raw, user, actor_role, identity,
                                scope, named_repo)
     if _sbx_answer is not None:
