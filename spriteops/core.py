@@ -8,6 +8,7 @@ Without either, watches fail honestly: GitHub not connected.
 """
 import datetime as _dt, difflib, hashlib, json, os, re, sqlite3, subprocess, time, urllib.error, urllib.parse, urllib.request
 from . import brain as _brain, builder as _builder, flycontrol as _fly
+from . import boxstore as _box
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -36,6 +37,8 @@ def db():
     CREATE TABLE IF NOT EXISTS workspace_watchlist(
       workspace_id TEXT, repo TEXT, added_by TEXT, added REAL,
       PRIMARY KEY(workspace_id, repo));
+    CREATE TABLE IF NOT EXISTS box_archive(id INTEGER PRIMARY KEY, ts REAL,
+      artifact_path TEXT, box_id TEXT, name TEXT, size INTEGER, sha256 TEXT);
     CREATE TABLE IF NOT EXISTS workspace_hackathons(
       workspace_id TEXT, repo TEXT, name TEXT, deadline TEXT,
       demo_url TEXT, post_url TEXT, submission_url TEXT, checklist TEXT,
@@ -266,7 +269,60 @@ def save_artifact(kind, title, body, log=False):
     c.execute("INSERT INTO artifacts(ts,kind,title,path,body) VALUES(?,?,?,?,?)",
               (ts, kind, title, str(path), body)); c.commit(); c.close()
     if log: log_event("artifact", f"{kind} saved: {title}")
+    if kind in ("digest", "submission-draft", "patch-draft",
+                "connector-status", "repo-report"):
+        import threading
+        threading.Thread(target=_archive_to_box,
+                         args=(str(path), path.name, body),
+                         daemon=True).start()
     return str(path)
+
+def _archive_to_box(artifact_path, name, body):
+    """Best-effort Box archive; failure never breaks the local save."""
+    try:
+        up = _box.upload(name, body)
+        c = db()
+        c.execute("INSERT INTO box_archive(ts,artifact_path,box_id,name,size,"
+                  "sha256) VALUES(?,?,?,?,?,?)",
+                  (time.time(), artifact_path, str(up["id"]), up["name"],
+                   up["size"], up["sha256"]))
+        c.commit(); c.close()
+        log_activity("box-archive", f"Archived {up['name']} to Box "
+                     f"({up['size']} bytes)", "done")
+        return up
+    except Exception as e:
+        log_activity("box-archive", f"Box archive failed: {str(e)[:200]}",
+                     "error")
+        return {"error": str(e)[:240]}
+
+def box_status():
+    st = _box.status()
+    try:
+        c = db()
+        rows = [dict(r) for r in c.execute(
+            "SELECT ts,name,size,sha256,box_id FROM box_archive "
+            "ORDER BY id DESC LIMIT 10").fetchall()]
+        c.close()
+        st["archived"] = rows
+    except Exception:
+        st["archived"] = []
+    return st
+
+def box_archive_latest():
+    c = db()
+    row = c.execute("SELECT path,body FROM artifacts ORDER BY id DESC "
+                    "LIMIT 1").fetchone(); c.close()
+    if not row:
+        return {"error": "no artifact to archive yet"}
+    return _archive_to_box(row["path"], Path(row["path"]).name, row["body"])
+
+def box_roundtrip():
+    r = _box.roundtrip()
+    log_activity("box-proof",
+                 f"Box roundtrip {r['uploaded']['name']} listed="
+                 f"{r['listed']} download_matches={r['download_matches']}",
+                 "done" if r["listed"] and r["download_matches"] else "error")
+    return r
 
 def watch(repo, source="schedule"):
     """One wake cycle: fetch, diff vs last snapshot, persist, digest."""

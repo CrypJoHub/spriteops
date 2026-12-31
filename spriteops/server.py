@@ -230,6 +230,11 @@ class H(BaseHTTPRequestHandler):
     def _get(self):
         path = unquote(urlparse(self.path).path)
         if path == "/api/connectors": return self._send(200, core.connectors_catalog())
+        if path == "/api/box":
+            st = core.box_status()
+            if self._actor()["role"] != "owner":
+                st.pop("files", None)  # owner file names stay owner-only
+            return self._send(200, st)
         if path == "/api/hackathon":
             # Actor-scoped: owner sees global rows; a member sees only
             # their workspace rows; anonymous only the public SpriteOps
@@ -464,6 +469,12 @@ class H(BaseHTTPRequestHandler):
             if not isinstance(body, dict):
                 return self._send(400, {"error": "JSON body must be an object"})
             actor = self._actor()
+            if path == "/api/box":
+                if not self._require(actor, "owner"): return
+                act = body.get("action", "archive")
+                if act == "test":
+                    return self._send(200, core.box_roundtrip())
+                return self._send(200, core.box_archive_latest())
             if path == "/api/watch":
                 if not self._require(actor, "owner"): return
                 return self._send(200, core.watch(body.get("repo", ""),
