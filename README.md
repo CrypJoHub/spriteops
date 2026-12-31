@@ -47,10 +47,18 @@ count, last archived report); owner-only buttons archive the latest
 artifact or run an upload → list → download roundtrip with SHA-256
 verification. Verified live 2026-12-31: roundtrip listed and
 download-matched, latest digest archived. File names stay owner-only;
-anonymous visitors see connection proof only. The connector menu keeps
-the important connectors at the top in this order: **Box, GitHub,
-WorkOS, Brain, Voice, Fly, Sandbox**; the full catalog also pins Box
-first and GitHub second before the remaining connected providers.
+anonymous visitors see connection proof only. The connector catalog
+lists only real connectable connectors: Box and GitHub first, then
+the rest in gateway order (not alphabetical), each with its logo
+before the name and status as text (no dot indicator), split by
+clear Connected / Available divider labels. Brain, Voice, WorkOS,
+Fly and Sandbox cannot be connected manually, so they have no
+catalog rows; they sit in the Integrations subsection under the
+catalog, marked Built-in. On mobile the catalog shows six rows,
+with the rest following by scrolling inside the list; an
+always-visible scrollbar (custom track and draggable thumb, since
+mobile browsers hide native overlay bars) shows the list goes
+deeper.
 
 ## WorkOS AuthKit sign-in
 App account sign-in via [WorkOS AuthKit](https://workos.com/docs/authkit)
