@@ -173,3 +173,8 @@ usage). Sub-cent sandbox metering shows 4 decimals (e.g. $0.0003), never
 a rounded $0.00. Fly month billing is unavailable in-Sprite and shown as
 unavailable, not zero. Anonymous sees public SpriteOps only; members see
 their workspace only; owner sees global.
+
+## Box integration
+
+Box integration files are synced in `spriteops-public.zip` on the `main` branch (commit `7a04f6d43fe8cd15ac92d5fb623a1dda3aa95c78`). Existing repository files are preserved.
+
