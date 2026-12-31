@@ -2433,7 +2433,15 @@ def connectors_catalog():
                     "description": a.get("description"), "auth_kind": a.get("auth_kind"),
                     "setup_url": a.get("setup_url"), "connected": bool(c),
                     "account": (c or {}).get("provider_account_name") or (c or {}).get("username")})
+    # Important connectors stay at the top of every connector menu:
+    # Box first, GitHub second, then other connected providers, then A-Z.
+    priority = {"box": 0, "github": 1}
+    out.sort(key=lambda c: (priority.get(c.get("provider"), 2),
+                            not c["connected"],
+                            (c.get("name") or c.get("provider") or "").lower()))
     return {"connectors": out, "connected": [c for c in out if c["connected"]],
+            "important_order": ["box", "github", "workos", "brain",
+                                "voice", "fly", "sandbox"],
             "note": "Sprites connectors are organization-level: one credential per provider in the Fly org, granted to Sprites by policy. Other users connect their own GitHub via SpriteOps OAuth below; they never use the org owner's connector."}
 
 def list_repos(token=None):

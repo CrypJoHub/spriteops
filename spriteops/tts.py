@@ -1,7 +1,7 @@
 """Server TTS: Microsoft Edge neural voice (Jenny young, soft) with disk cache.
 Text is sent to Microsoft's speech service; no account/key. Browser fallback
 in the client covers outages."""
-import asyncio, hashlib, os, re, threading, time
+import asyncio, hashlib, importlib.util, os, re, threading, time
 from pathlib import Path
 
 VOICE = os.environ.get("SPRITEOPS_TTS_VOICE", "en-US-JennyNeural")
@@ -33,6 +33,11 @@ VOICES = {
     "hollie-soft": ("en-GB-HollieNeural", "-15%", "-2Hz"),
     "michelle-soft": ("en-US-MichelleNeural", "-15%", "-2Hz"),
 }
+def configured():
+    """True when the Edge TTS client is installed; synthesis itself is
+    member-gated at the HTTP layer and verified separately."""
+    return importlib.util.find_spec("edge_tts") is not None
+
 def resolve_voice(voice_id):
     return VOICES.get(str(voice_id or ""), (VOICE, RATE, PITCH))
 _failed_until = {}

@@ -279,6 +279,11 @@ class H(BaseHTTPRequestHandler):
                                     "owner_connector": core.connector_mode(),
                                     "workos": {"configured": workos_auth.configured(),
                                                "user": w},
+                                    "voice": {"configured": tts.configured(),
+                                              "voice": tts.VOICE,
+                                              "member_gated": True},
+                                    "fly": {"configured": flycontrol.configured(),
+                                            "owner_only": True},
                                     "workspace": ws_summary})
         if path == "/api/workspace":
             w = workos_auth.session_user(self._cookie(workos_auth.SESSION_COOKIE))
