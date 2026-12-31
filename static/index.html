@@ -1934,7 +1934,9 @@ artifacts:{state:'done',title:'Artifacts — Kept on her disk',sub:'Digests, dif
 <div class="kv"><span>Artifacts</span><b>${totals().artifacts} on disk · ${fmtBytes(totals().disk_bytes)}</b></div>
 <div class="kv"><span>Snapshots</span><b>${totals().snapshots} saved on disk</b></div>
 <div class="kv"><span>Credentials</span><b>Owner connector off-Sprite · your token encrypted</b></div>
-<div class="kv"><span>Usage</span><b>See Fly dashboard</b></div></div></div>
+<div class="kv"><span>Usage</span><b>See Fly dashboard</b></div></div>
+<div class="card"><h3>Box Archive</h3><div id="boxPanel"><p style="font-size:13.5px;color:var(--mut)">Checking Box connector…</p></div>
+<div class="actions"><button class="btn primary" data-act="boxarchive">Archive Latest to Box</button><button class="btn" data-act="boxtest">Test Box Roundtrip</button></div></div></div>
 </div>`},
 connectors:{state:'done',title:'Connectors — Keys never touch the Sprite',sub:'Your GitHub, your session · org connector stays owner-only',html:`<div class="grid">
 <div class="col"><div class="card"><h3>Your GitHub</h3>
@@ -2029,9 +2031,20 @@ function bindActs(root){root.querySelectorAll('[data-act]').forEach(el=>el.oncli
    showStatus('Dispatch #'+id+' — '+d.status+(d.result?': '+String(d.result).slice(0,140):''),
     d.status==='failed'?'failure':'success',{major:true});setState(d.status==='failed'?'error':'awake');stayAwake()}
   catch(e){setState('error');showStatus('Dispatch — failed: '+e.message,'failure',{major:true})}}
+ else if(act==='boxarchive'||act==='boxtest'){try{const r=await fetch('/api/box',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:act==='boxtest'?'test':'archive'})});const d=await r.json();if(!r.ok||d.error)throw new Error(d.error||r.status);await loadBox();showStatus(act==='boxtest'?('Box roundtrip — uploaded, listed='+d.listed+', download matches='+d.download_matches+'.'):('Archived to Box — '+d.name+' ('+d.size+' bytes).'),'success',{major:true})}catch(e){showStatus('Box — failed: '+e.message,'failure',{major:true})}}
  else if(act==='repro')await backend('/api/repro',{name:'smoke',script:"print('spriteops repro ok')"},'Run Repro').catch(()=>{});
  else if(['wake','run','scan','write'].includes(act)){const inp=document.getElementById('repoInput');const target=(inp&&inp.value.trim())||repo();setSelectedRepo(target);await backend('/api/watch',{repo:target,source:'manual'},label).catch(()=>{})}
 })}
+async function loadBox(){const p=document.getElementById('boxPanel');if(!p)return;
+ try{const d=await (await fetch('/api/box')).json();
+  if(!d.connected){p.innerHTML='<p style="font-size:13.5px;color:var(--mut)">Box connector not granted to this Sprite yet.</p>';return}
+  const last=(d.archived||[])[0];
+  p.innerHTML='<div class="kv"><span>Connector</span><b>Box connected · '+esc(d.account||'Box')+'</b></div>'
+   +'<div class="kv"><span>Folder</span><b>'+esc(d.folder||'SpriteOps Archive')+' · '+(d.file_count??'—')+' file(s)</b></div>'
+   +'<div class="kv"><span>Token</span><b>Held by Fly gateway · never on Sprite</b></div>'
+   +(last?'<div class="kv"><span>Last archived</span><b>'+esc(last.name)+' · '+last.size+' B</b></div>':'<div class="kv"><span>Last archived</span><b>Reports and drafts archive automatically</b></div>')
+   +((d.files||[]).length?'<div style="margin-top:10px;font-size:13px;color:var(--mut)">'+d.files.slice(0,5).map(f=>esc(f.name)).join('<br>')+'</div>':'');
+ }catch(e){p.innerHTML='<p style="font-size:13.5px;color:var(--mut)">Box status unavailable: '+esc(e.message)+'</p>'}}
 function syncSweater(){const on=document.body.classList.contains('sweater-on');
  const s=document.getElementById('sweaterSwitch');if(s)s.classList.toggle('on',on)}
 let statusTimer=null,reportSeq=0;
@@ -2187,7 +2200,7 @@ function route(){
  const _talk=document.getElementById('talkCard');if(_talk&&app.contains(_talk))app.after(_talk);
  app.innerHTML=`<div class="view on">${v.html}</div>`;
  window.scrollTo(0,0);const ph=DATA.phase&&DATA.phase.name;
- const cur=document.body.dataset.state;setState(['speaking','listening'].includes(cur)?cur:(ph&&STATES[ph]?ph:v.state));bindActs(app);consolidate(name);bindActs(app);syncSweater();syncStrip();
+ const cur=document.body.dataset.state;setState(['speaking','listening'].includes(cur)?cur:(ph&&STATES[ph]?ph:v.state));bindActs(app);consolidate(name);bindActs(app);syncSweater();syncStrip();loadBox();
  loadRepos();loadConnectors();loadSandboxes();if(name==='settings'){bindFly(app);loadFly()}if(document.body.classList.contains('chat-max'))renderMaxLogs();
  const hf=document.getElementById('hackForm');
  if(hf){hf.onsubmit=e=>{e.preventDefault();saveHack()};
@@ -2981,7 +2994,7 @@ function consolidate(name){
    const _fr2=el('div','','');_fr2.style.cssText='display:flex;justify-content:flex-end;margin-bottom:10px';_fr2.appendChild(f);left.insertBefore(_fr2,left.firstChild);
    f.querySelectorAll('button').forEach(b=>b.onclick=()=>{b.parentNode.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));
     left.querySelectorAll('.item').forEach(it=>{it.style.display=(b.dataset.f==='all'||it.textContent.toLowerCase().includes(b.dataset.f))?'':'none'})})}
-  right=detailCard('Preview',[byTitle('latest artifact'),expander('Storage',byTitle('storage'))]);
+  right=detailCard('Preview',[byTitle('latest artifact'),byTitle('box archive'),expander('Storage',byTitle('storage'))]);
  }else if(name==='connectors'){
   const flow=byTitle('connector flow builder');
   /* destinations / approvals / logs become expanders inside the flow card */
