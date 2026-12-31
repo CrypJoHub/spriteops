@@ -2429,19 +2429,26 @@ def connectors_catalog():
     out = []
     for a in d.get("available", []):
         c = conns.get(a.get("provider"))
+        # Logo from the provider's own site host (favicon); the UI falls
+        # back to a monogram tile when there is no host or it fails.
+        host = urllib.parse.urlparse(a.get("website_url") or "").hostname \
+            or a.get("upstream_host") or ""
+        if host.startswith("api."):
+            host = host[4:]
+        logo_url = ("https://www.google.com/s2/favicons?domain="
+                    + urllib.parse.quote(host) + "&sz=64") if host else None
         out.append({"provider": a.get("provider"), "name": a.get("display_name"),
                     "description": a.get("description"), "auth_kind": a.get("auth_kind"),
                     "setup_url": a.get("setup_url"), "connected": bool(c),
+                    "logo_url": logo_url,
                     "account": (c or {}).get("provider_account_name") or (c or {}).get("username")})
-    # Important connectors stay at the top of every connector menu:
-    # Box first, GitHub second, then other connected providers, then A-Z.
+    # Catalog order: real connectable connectors only, Box first,
+    # GitHub second, then the rest in gateway order -- deliberately
+    # not alphabetical. Stable sort keeps gateway order.
     priority = {"box": 0, "github": 1}
-    out.sort(key=lambda c: (priority.get(c.get("provider"), 2),
-                            not c["connected"],
-                            (c.get("name") or c.get("provider") or "").lower()))
+    out.sort(key=lambda c: priority.get(c.get("provider"), 2))
     return {"connectors": out, "connected": [c for c in out if c["connected"]],
-            "important_order": ["box", "github", "workos", "brain",
-                                "voice", "fly", "sandbox"],
+            "important_order": ["box", "github"],
             "note": "Sprites connectors are organization-level: one credential per provider in the Fly org, granted to Sprites by policy. Other users connect their own GitHub via SpriteOps OAuth below; they never use the org owner's connector."}
 
 def list_repos(token=None):
