@@ -754,7 +754,18 @@ body.chat-max .wake-row{display:none}
 #connCatalog::-webkit-scrollbar{width:12px}
 #connCatalog::-webkit-scrollbar-track{background:#e6ebf2;border-radius:999px}
 #connCatalog::-webkit-scrollbar-thumb{background:#aeb9cb;border-radius:999px;border:3px solid #eef1f7}
-.conn-empty{padding:18px 2px;font-size:13.5px;color:#6b7686}
+ .conn-empty{padding:18px 2px;font-size:13.5px;color:#6b7686}
+.important-connectors .conn-sub{margin-bottom:12px}
+button.conn.important-conn{width:100%;border:0;font:inherit;text-align:left;cursor:pointer;color:inherit}
+button.conn.important-conn:hover{outline:2px solid #001fff22;outline-offset:-2px}
+.important-conn .conn-main{flex:1;min-width:0}
+.important-conn .conn-main b,.important-conn .conn-main span{display:block;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.important-conn .conn-main b{color:var(--ink);font-size:14.5px}
+.important-conn .conn-rank{font-family:var(--mono,monospace);font-size:11px;font-weight:700;color:#8a94a6;flex:none}
+.important-conn .ic{font-weight:800;font-size:13px;color:#001fff}
+.important-conn[data-important="box"] .ic{color:#0061d5;letter-spacing:-.04em}
+.important-conn .dot{margin-left:0;flex:none}
+.important-conn .dot.off{background:#c3ccd9;box-shadow:none}
 @media(max-width:560px){
  #connCatalog .conn{grid-template-columns:16px minmax(0,1fr) auto;gap:10px}
  .conn-auth{display:none}
@@ -1445,17 +1456,70 @@ body:not(.sweater-on) .axill-wordmark{display:inline-flex;align-items:center;gap
  body:not(.sweater-on) .axill-wordmark{justify-content:center}
  #logoface{width:2.25rem;height:2.25rem;border-radius:.7rem}}
 </style>
+<style id="mobile-header-v2">
+/* Mobile header, desktop-matching: one slim brand row (logo+wordmark,
+   Sweater toggle, state chip) over a single-row pill nav with icons,
+   exactly the desktop nav scaled down. Nav scrolls sideways with
+   snap + edge fade, active item centred on load; no wrapped bulk,
+   no clipped labels. Header stays in maximized chat. */
+@media(max-width:760px){
+ .topbar{display:flex!important;flex-wrap:wrap;align-items:center;
+  gap:.5rem .6rem;padding:.65rem .8rem .7rem!important;
+  position:sticky;top:0;z-index:40;
+  background:rgba(255,255,255,.92);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+ body.sweater-on .topbar{background:rgba(248,239,219,.94)}
+ .axill-wordmark{order:1!important;flex:none!important;margin:0!important;
+  justify-content:flex-start;font-size:1.28rem}
+ #logoface{width:2.05rem;height:2.05rem;border-radius:.65rem}
+ .sweater-lab{order:2!important;margin-left:auto;font-size:.85rem}
+ #sweaterSwitch{order:3!important;width:52px;height:30px;padding:0;flex:none}
+ .topbar .chip:not(#clock){order:5!important;display:flex!important;align-items:center;flex:none;
+  gap:.4rem;margin:0;padding:.42rem .75rem;font-size:.82rem}
+ #clock{display:none!important}
+ .crumb{display:none!important}
+ .dots{order:4!important;flex:1 1 calc(100% - 112px)!important;min-width:0;width:auto;display:flex;flex-wrap:nowrap!important;
+  overflow-x:auto!important;overflow-y:hidden;scrollbar-width:none;
+  scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch;
+  -webkit-mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 22px),transparent);
+  mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 22px),transparent)}
+ .dots::-webkit-scrollbar{display:none}
+ .dots a{flex:none!important;width:auto;height:auto;min-height:2.45rem;
+  display:inline-flex;align-items:center;gap:.42rem;scroll-snap-align:center;
+  padding:.5rem .78rem;font-size:.9rem;white-space:nowrap}
+ .dots a svg{display:block;width:15px;height:15px;flex:none}
+ body.chat-max .wrap{display:grid;grid-template-columns:minmax(0,1fr);
+  grid-template-rows:auto minmax(0,1fr);height:100dvh;max-height:100dvh;
+  box-sizing:border-box;padding:6px;gap:8px}
+ body.chat-max .topbar{display:flex!important;grid-column:1;grid-row:1;
+  position:static;padding:.55rem .8rem .65rem!important}
+ body.chat-max .voice{grid-column:1;grid-row:2;height:auto;min-height:0}
+}
+@media(max-width:380px){
+ .topbar{padding-left:.65rem!important;padding-right:.65rem!important;gap:.45rem .5rem}
+ .axill-wordmark{font-size:1.08rem!important;gap:.45rem}
+ #logoface{width:1.85rem;height:1.85rem}
+ .sweater-lab{font-size:.78rem!important}
+ #sweaterSwitch{width:48px;height:28px}
+ .topbar .chip:not(#clock){padding:.38rem .6rem;font-size:.76rem}
+ .dots{flex-basis:calc(100% - 96px)!important}
+ .dots a{padding:.46rem .62rem;font-size:.84rem}
+}
+</style>
 </head><body data-state="sleeping" data-view="overview"><div class="wrap">
 <div class="topbar">
- <div class="dots" id="dots">
-  <a href="/overview" title="Overview">1</a><a href="/watchlist" title="Watchlist">2</a><a href="/runs" title="Runs">3</a><a href="/digest" title="Digest">4</a><a href="/artifacts" title="Artifacts">5</a><a href="/connectors" title="Connectors">6</a><a href="/settings" title="Settings">7</a>
- </div>
+ <div class="dots" id="dots"><a href="/overview" title="Overview"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>Overview</a><a href="/watchlist" title="Watchlist"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>Watchlist</a><a href="/runs" title="Runs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09Z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2Z"/></svg>Runs</a><a href="/digest" title="Digest"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 22h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-4 0V9"/><path d="M18 14h-8M15 18h-5M10 6h8v4h-8V6Z"/></svg>Digest</a><a href="/artifacts" title="Artifacts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/></svg>Artifacts</a><a href="/connectors" title="Connectors"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22v-5"/><path d="M9 2v6"/><path d="M15 2v6"/><path d="M5 8h14v3a7 7 0 0 1-14 0Z"/></svg>Connectors</a><a href="/settings" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/></svg>Settings</a></div>
  <a class="axill-wordmark" href="/overview" onclick="goTo('overview');return false" aria-label="SpriteOps home"><canvas id="logoface" aria-hidden="true"></canvas><span>SpriteOps</span></a>
  <div class="crumb">spriteops — <b id="crumbRepo">loading…</b></div>
  <span class="sweater-lab">Sweater</span><button class="switch" id="sweaterSwitch" data-act="sweater" aria-label="Sweater mode"></button>
  <div class="chip"><span class="dot"></span><span id="navState">Sleeping</span></div>
  <div class="chip" id="clock">—</div>
 </div>
+<script>/* pre-paint: correct active nav/view before first frame */
+(function(){var v=(location.pathname.replace(/^\//,'')||'overview');if(!document.querySelector('#dots a[href="/'+v+'"]'))v='overview';
+document.body.dataset.view=v;var nav=document.getElementById('dots');
+nav.querySelectorAll('a').forEach(function(a){var on=a.getAttribute('href')==='/'+v;a.classList.toggle('on',on);
+if(on)requestAnimationFrame(function(){nav.scrollLeft=Math.max(0,a.offsetLeft-(nav.clientWidth-a.offsetWidth)/2)})})})();
+</script>
 
 <div class="marquee" aria-hidden="true"><span>★ UGLY SWEATER MODE ★ SHE SLEEPS TO ZERO ★ CREDENTIALS NEVER TOUCH THE SPRITE ★ HACK-MAS 2026 ★ NOW WITH 100% MORE KNIT ★ UGLY SWEATER MODE ★ SHE SLEEPS TO ZERO ★ CREDENTIALS NEVER TOUCH THE SPRITE ★ HACK-MAS 2026 ★ NOW WITH 100% MORE KNIT ★</span></div>
 <div class="head">
@@ -1522,10 +1586,65 @@ let timers=[],segEnd=null,segLoop=false,segStart=0;
 function metrics(rows){return `<div class="card"><h3>Agent Metrics</h3>${rows.map(r=>`<div class="kv"><span>${r[0]}</span><b>${r[1]}</b></div>`).join('')}</div>`}
 function logs(lines){return `<div class="card logs-card"><h3><span class="logdot"></span>Live Agent Logs</h3><div class="well" id="maxLogsWell">${lines.join('\n')}</div><p class="max-log-note">Exact current actions, live. Chat stays beside the logs on large desktop; ✕ restores the homepage cards.</p></div>`}
 function automations(title,items,actions){return `<div class="card"><h3>${title}</h3>${items.map(i=>`<div class="item"><b>${i[0]}</b><p>${i[1]}</p>${i[3]?`<div class="bar"><i style="width:${i[3]}%"></i></div>`:''}<div class="meta"><span>${i[2]}</span><i>${i[4]||'Done'}</i></div></div>`).join('')}${actions?`<div class="actions">${actions}</div>`:''}</div>`}
+const IMPORTANT_CONNECTORS=[
+ {id:'box',rank:'01',name:'Box',icon:'box',view:'artifacts',status:'Checking Box connector…'},
+ {id:'github',rank:'02',name:'GitHub',icon:GH,view:'connectors',status:'Checking GitHub connector…'},
+ {id:'workos',rank:'03',name:'WorkOS',icon:'W',view:'connectors',status:'Checking WorkOS…'},
+ {id:'brain',rank:'04',name:'Brain',icon:'✦',view:'settings',status:'Checking free brain…'},
+ {id:'voice',rank:'05',name:'Voice',icon:'🎙',view:'overview',status:'Checking Jenny voice…'},
+ {id:'fly',rank:'06',name:'Fly',icon:'◉',view:'settings',status:'Checking Fly controls…'},
+ {id:'sandbox',rank:'07',name:'Sandbox',icon:'▦',view:'runs',status:'Checking sandboxes…'}];
+function importantConnectorRows(){
+ return IMPORTANT_CONNECTORS.map(c=>`<button type="button" class="conn important-conn" data-important="${c.id}" onclick="goTo('${c.view}');${c.id==='sandbox'?"setTimeout(()=>{const t=document.getElementById('sandboxes');if(t)t.scrollIntoView({behavior:'smooth',block:'start'})},80)":''}return false" aria-label="${c.name} connector"><span class="conn-rank">${c.rank}</span><span class="ic">${c.icon}</span><span class="conn-main"><b>${c.name}</b><span data-important-status>${esc(c.status)}</span></span><span class="dot off" data-important-dot></span></button>`).join('')}
+function importantConnectorsCard(){return `<div class="card important-connectors"><h3>Important Connectors</h3><p class="conn-sub">Box first, then GitHub, WorkOS, Brain, Voice, Fly and Sandbox.</p>${importantConnectorRows()}</div>`}
+function setImportantStatus(id,status,on){
+ document.querySelectorAll(`[data-important="${id}"]`).forEach(row=>{
+  const st=row.querySelector('[data-important-status]');if(st)st.textContent=status;
+  const dot=row.querySelector('[data-important-dot]');if(dot)dot.classList.toggle('off',!on)})}
+function applyImportantStatuses(){
+ const box=window._box;
+ if(box)setImportantStatus('box',box.connected?('Connected · '+(box.account||'Box')+(box.file_count!=null?' · '+box.file_count+' files':'')):'Not granted to this Sprite',!!box.connected);
+ const gh=(window._cat&&window._cat.connectors||[]).find(c=>c.provider==='github');
+ if(gh)setImportantStatus('github',gh.connected?('Connected · '+(gh.account||'Fly gateway')):'Not connected',!!gh.connected);
+ else if(window._me&&window._me.user)setImportantStatus('github','Connected · '+window._me.user,true);
+ else if(DATA.mode)setImportantStatus('github',DATA.mode==='sprites-connector'?'Connected via Fly gateway':DATA.mode,DATA.mode==='sprites-connector');
+ const me=window._me;
+ if(me&&me.workos)setImportantStatus('workos',me.workos.user?('Signed in · '+(me.workos.user.email||me.workos.user.name||'WorkOS')):(me.workos.configured?'Configured · not signed in':'Setup required'),!!me.workos.configured);
+ const brain=window._brain||DATA.brain;
+ if(brain)setImportantStatus('brain',brain.configured?'Free tier · $0 cap':'Not configured',!!brain.configured);
+ if(me&&me.voice)setImportantStatus('voice',me.voice.configured?'Jenny · sign-in gated':'Setup required',!!me.voice.configured);
+ else if(window._voiceStatus)setImportantStatus('voice',window._voiceStatus.text,window._voiceStatus.on);
+ if(me&&me.fly)setImportantStatus('fly',me.fly.configured?'Controls configured · owner-only':'Setup required',!!me.fly.configured);
+ else if(window._flyStatus)setImportantStatus('fly',window._flyStatus.text,window._flyStatus.on);
+ const cap=window._sandboxCap;
+ if(cap)setImportantStatus('sandbox',(cap.platform_harness_ready||cap.harness_configured)?('Ready · up to '+(cap.max_concurrent||3)+' parallel'):'Setup required',!!(cap.platform_harness_ready||cap.harness_configured));
+ if(document.body.dataset.view==='connectors'){
+  document.querySelectorAll('.head-stats>span').forEach(cell=>{
+   const label=cell.querySelector('small')?.textContent.trim(),value=cell.querySelector('b');
+   if(!value)return;
+   if(label==='Box'&&window._box)value.textContent=window._box.connected?'Connected':'Not granted';
+   if(label==='Catalog'&&window._cat)value.textContent=String(window._cat.connectors.length);
+  });
+ }
+}
+async function loadImportantConnectors(force){
+ if(!document.querySelector('[data-important]'))return;
+ applyImportantStatuses();
+ if(!force&&window._importantAt&&Date.now()-window._importantAt<60000)return;
+ window._importantAt=Date.now();
+ const json=async url=>{const r=await fetch(url);let d={};try{d=await r.json()}catch(e){}return{ok:r.ok,status:r.status,data:d}};
+ const [box,me,brain,sandbox]=await Promise.allSettled([
+  json('/api/box'),json('/api/me'),json('/api/brain'),json('/api/sandboxes')]);
+ if(box.status==='fulfilled'&&box.value.ok)window._box=box.value.data;
+ if(me.status==='fulfilled'&&me.value.ok)window._me=me.value.data;
+ if(brain.status==='fulfilled'&&brain.value.ok)window._brain=brain.value.data;
+ if(sandbox.status==='fulfilled'&&sandbox.value.ok)window._sandboxCap=sandbox.value.data.capability||{};
+ applyImportantStatuses();
+}
 function connectors(extra){const on=DATA.mode==='sprites-connector';
  const fl=(DATA.flow&&DATA.flow.flow)||{};const pend=((DATA.flow||{}).dispatches||[]).filter(d=>d.status==='pending_approval').length;
- return `<div class="card"><h3>Connectors &amp; State Management</h3>
-<div class="conn"><div class="ic">${GH}</div><div><b>GitHub</b><span>${on?'Connected via Fly gateway':esc(DATA.mode)}</span></div>${on?'<span class="dot"></span>':''}</div>
+ return `<div class="card important-connectors"><h3>Connectors &amp; State Management</h3>
+${importantConnectorRows()}
 <div class="conn"><div class="ic">▦</div><div><b>Persistent Disk</b><span>${totals().artifacts} artifacts · ${fmtBytes(totals().disk_bytes)}</span></div><span class="dot"></span></div>
 <div class="conn"><div class="ic">⇶</div><div><b>Connector Flow</b><span>${fl.enabled?'Enabled for '+esc(fl.repo):'Not enabled'}${pend?' · '+pend+' awaiting approval':''}</span></div>${fl.enabled?'<span class="dot"></span>':''}</div>
 ${extra||''}</div>`}
@@ -1938,8 +2057,8 @@ artifacts:{state:'done',title:'Artifacts — Kept on her disk',sub:'Digests, dif
 <div class="card"><h3>Box Archive</h3><div id="boxPanel"><p style="font-size:13.5px;color:var(--mut)">Checking Box connector…</p></div>
 <div class="actions"><button class="btn primary" data-act="boxarchive">Archive Latest to Box</button><button class="btn" data-act="boxtest">Test Box Roundtrip</button></div></div></div>
 </div>`},
-connectors:{state:'done',title:'Connectors — Keys never touch the Sprite',sub:'Your GitHub, your session · org connector stays owner-only',html:`<div class="grid">
-<div class="col"><div class="card"><h3>Your GitHub</h3>
+connectors:{state:'done',title:'Connectors — Keys never touch the Sprite',sub:'Box first · GitHub, WorkOS, Brain, Voice, Fly, Sandbox',html:`<div class="grid">
+<div class="col">${importantConnectorsCard()}<div class="card"><h3>Your GitHub</h3>
 <p style="font-size:13.5px;color:var(--mut)">Connect your own GitHub account. Your repos load from your session only, never the owner's connector.</p>
 <div class="actions"><button class="btn primary" id="connectBtn" data-act="connect" style="display:${window._me&&window._me.user?'none':''}">Connect GitHub</button><button class="btn" id="disconnectBtn" data-act="disconnect" style="display:${window._me&&window._me.user?'':'none'}">Disconnect</button></div>
 <div id="meStatus" style="margin-top:12px;font-size:13.5px">${window._me?(window._me.user?'Connected as '+esc(window._me.user)+' · your repos, your session':'Not connected. Connect GitHub for your own repos.'):'Checking GitHub session…'}</div>
@@ -2035,8 +2154,8 @@ function bindActs(root){root.querySelectorAll('[data-act]').forEach(el=>el.oncli
  else if(act==='repro')await backend('/api/repro',{name:'smoke',script:"print('spriteops repro ok')"},'Run Repro').catch(()=>{});
  else if(['wake','run','scan','write'].includes(act)){const inp=document.getElementById('repoInput');const target=(inp&&inp.value.trim())||repo();setSelectedRepo(target);await backend('/api/watch',{repo:target,source:'manual'},label).catch(()=>{})}
 })}
-async function loadBox(){const p=document.getElementById('boxPanel');if(!p)return;
- try{const d=await (await fetch('/api/box')).json();
+async function loadBox(){const p=document.getElementById('boxPanel');
+ try{const d=await (await fetch('/api/box')).json();window._box=d;applyImportantStatuses();if(!p)return;
   if(!d.connected){p.innerHTML='<p style="font-size:13.5px;color:var(--mut)">Box connector not granted to this Sprite yet.</p>';return}
   const last=(d.archived||[])[0];
   p.innerHTML='<div class="kv"><span>Connector</span><b>Box connected · '+esc(d.account||'Box')+'</b></div>'
@@ -2044,7 +2163,7 @@ async function loadBox(){const p=document.getElementById('boxPanel');if(!p)retur
    +'<div class="kv"><span>Token</span><b>Held by Fly gateway · never on Sprite</b></div>'
    +(last?'<div class="kv"><span>Last archived</span><b>'+esc(last.name)+' · '+last.size+' B</b></div>':'<div class="kv"><span>Last archived</span><b>Reports and drafts archive automatically</b></div>')
    +((d.files||[]).length?'<div style="margin-top:10px;font-size:13px;color:var(--mut)">'+d.files.slice(0,5).map(f=>esc(f.name)).join('<br>')+'</div>':'');
- }catch(e){p.innerHTML='<p style="font-size:13.5px;color:var(--mut)">Box status unavailable: '+esc(e.message)+'</p>'}}
+ }catch(e){setImportantStatus('box','Box status unavailable',false);if(p)p.innerHTML='<p style="font-size:13.5px;color:var(--mut)">Box status unavailable: '+esc(e.message)+'</p>'}}
 function syncSweater(){const on=document.body.classList.contains('sweater-on');
  const s=document.getElementById('sweaterSwitch');if(s)s.classList.toggle('on',on)}
 let statusTimer=null,reportSeq=0;
@@ -2201,7 +2320,7 @@ function route(){
  app.innerHTML=`<div class="view on">${v.html}</div>`;
  window.scrollTo(0,0);const ph=DATA.phase&&DATA.phase.name;
  const cur=document.body.dataset.state;setState(['speaking','listening'].includes(cur)?cur:(ph&&STATES[ph]?ph:v.state));bindActs(app);consolidate(name);bindActs(app);syncSweater();syncStrip();loadBox();
- loadRepos();loadConnectors();loadSandboxes();if(name==='settings'){bindFly(app);loadFly()}if(document.body.classList.contains('chat-max'))renderMaxLogs();
+ loadRepos();loadConnectors();loadSandboxes();loadImportantConnectors();if(name==='settings'){bindFly(app);loadFly()}if(document.body.classList.contains('chat-max'))renderMaxLogs();
  const hf=document.getElementById('hackForm');
  if(hf){hf.onsubmit=e=>{e.preventDefault();saveHack()};
   hf.querySelectorAll('[data-hack-check]');document.querySelectorAll('[data-hack-check]').forEach(c=>c.onchange=()=>saveHack())}
@@ -2785,16 +2904,19 @@ async function loadConnectors(){const box=document.getElementById('connCatalog')
   if(ws)ws.textContent=wu?('Signed in as '+(wu.email||wu.name)+' via WorkOS'):((me.workos&&me.workos.configured)?'Not signed in.':'WorkOS setup required by owner.');
   document.getElementById('meStatus').textContent=me.user?('Connected as '+me.user+' · your repos, your session')
    :(me.oauth_configured?'Not connected. Connect GitHub for your own repos.':'Per-user OAuth setup required by owner. Org connector is owner-only, never shared.');
-  const cc=document.getElementById('connCount');if(cc)cc.textContent=cat.connectors.length+' connectors · connected first, then A–Z';
+  const cc=document.getElementById('connCount');if(cc)cc.textContent=cat.connectors.length+' connectors · Box first, GitHub second, then connected A–Z';
   const authLabel=k=>k==='oauth'?'OAuth':k==='api_key'?'API key':(k||'');
   const connRow=c=>`<div class="conn" title="${esc((c.connected&&c.account?'Connected as '+c.account+' · ':'')+(c.description||''))}"><span class="conn-bullet${c.connected?' on':''}"></span><b>${esc(c.name||c.provider)}</b><span class="conn-auth">${esc(authLabel(c.auth_kind))}</span>${c.setup_url?`<a class="btn" href="${esc(c.setup_url)}" target="_blank" rel="noopener">${c.connected?'Manage':'Connect'}</a>`:''}</div>`;
   const draw=q=>{const list=cat.connectors.filter(c=>!q||(c.name+' '+c.provider+' '+(c.auth_kind||'')).toLowerCase().includes(q));
    const byName=(a,b)=>(a.name||a.provider).localeCompare(b.name||b.provider);
-   const on=list.filter(c=>c.connected).sort(byName),off=list.filter(c=>!c.connected).sort(byName);
+   const priority=c=>c.provider==='box'?0:c.provider==='github'?1:2;
+   const byPriority=(a,b)=>priority(a)-priority(b)||byName(a,b);
+   const on=list.filter(c=>c.connected).sort(byPriority),off=list.filter(c=>!c.connected).sort(byPriority);
    box.innerHTML=((on.length?'<div class="conn-group">Connected</div>'+on.map(connRow).join(''):'')
     +(off.length?'<div class="conn-group">Available</div>'+off.map(connRow).join(''):''))
     ||'<div class="conn-empty">No connectors match your search.</div>'};
   draw('');const inp=document.getElementById('connSearch');inp.oninput=()=>draw(inp.value.trim().toLowerCase());
+  applyImportantStatuses();loadImportantConnectors();
  }catch(e){box.textContent='Catalog unavailable: '+e.message}}
 addEventListener('hashchange',()=>loadState().then(route));
 addEventListener('popstate',()=>loadState().then(route));
@@ -2855,8 +2977,7 @@ function flyCard(){
 function consolidate(name){
  document.body.dataset.view=name;
  document.getElementById('pageTitle').textContent=SHORT_TITLES[name]||name;
- const NAV_ICONS={Overview:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/>',Watchlist:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',Runs:'<path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09Z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2Z"/>',Digest:'<path d="M4 22h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-4 0V9"/><path d="M18 14h-8M15 18h-5M10 6h8v4h-8V6Z"/>',Artifacts:'<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/>',Connectors:'<path d="M12 22v-5"/><path d="M9 2v6"/><path d="M15 2v6"/><path d="M5 8h14v3a7 7 0 0 1-14 0Z"/>',Settings:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/>'};
- document.querySelectorAll('#dots a').forEach(a=>{a.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true">'+(NAV_ICONS[a.title]||'')+'</svg>'+esc(a.title)});
+ /* nav icon+label ship in HTML: no numbered-dot flash while APIs load */
  /* header stats (overview) replace Metrics card + strip */
  let stats=document.querySelector('.head-stats');
  if(!stats){stats=el('div','head-stats');document.querySelector('.head').appendChild(stats)}
@@ -2869,7 +2990,7 @@ function consolidate(name){
   runs:[['Runs',String(totals().runs)],['Artifacts',String(totals().artifacts)],['Sandbox spent',fmtUsd((DATA.spend||{}).sandbox_usd)],['State',phaseLabel()]],
   digest:[['Status',DATA.artifacts.some(a=>a.kind==='digest')?'Awaiting review':'No digest yet'],['Repo',digestRepo().split('/').pop()||'—'],['Open items',String(openCount(digestRepo()))],['Saved',DATA.artifacts.find(a=>a.kind==='digest')?fmtTs(DATA.artifacts.find(a=>a.kind==='digest').ts).split(',')[0]:'—']],
   artifacts:[['Artifacts',String(totals().artifacts)],['Disk',fmtBytes(totals().disk_bytes)],['Runs',String(totals().runs)],['State',phaseLabel()]],
-  connectors:[['GitHub',window._me&&window._me.user?esc(window._me.user):'Not connected'],['Catalog',window._cat?String(window._cat.connectors.length):'unavailable'],['Policy','Deny by default'],['Model spent',fmtUsd((DATA.spend||{}).model_usd)]],
+  connectors:[['Box',window._box?(window._box.connected?'Connected':'Not granted'):'Checking…'],['GitHub',window._me&&window._me.user?esc(window._me.user):(DATA.mode==='sprites-connector'?'Connected':'Not connected')],['Catalog',window._cat?String(window._cat.connectors.length):'unavailable'],['Policy','Deny by default']],
   settings:[['Brain',(DATA.brain&&DATA.brain.configured)?'Free tier':'unavailable'],['Model spent',fmtUsd((DATA.spend||{}).model_usd)],['Sandbox spent',fmtUsd((DATA.spend||{}).sandbox_usd)],['Fly month','unavailable']]};
  stats.innerHTML=(HSTATS[name]||[]).map(x=>`<span><small>${x[0]}</small><b class="${x[2]||''}">${x[1]}</b></span>`).join('');
  stats.style.display='';
@@ -3003,7 +3124,7 @@ function consolidate(name){
     while(n&&!(n.nodeType===1&&n.tagName==='H3')){const next=n.nextSibling;nodes.push(n);n=next}
     const inner=el('div','');nodes.forEach(x=>inner.appendChild(x));
     flow.insertBefore(expander(h.textContent.trim(),inner),h);h.remove()})}
-  const _lw2=el('div','colv2');_lw2.appendChild(byTitle('your github'));_lw2.appendChild(byTitle('connector catalog'));left=_lw2;
+  const _lw2=el('div','colv2');_lw2.appendChild(byTitle('important connectors'));_lw2.appendChild(byTitle('your github'));_lw2.appendChild(byTitle('connector catalog'));left=_lw2;
   right=detailCard('Policy & approvals',[byTitle('connector policy'),expander('Connector flow',flow),
    el('div','',`<div class="sys-kv"><i class="warn"></i><span>Outbound sends</span><b>Preview first</b></div><div class="sys-kv"><i></i><span>Exact payload</span><b>Shown before sending</b></div><div class="sys-kv"><i></i><span>Unconnected</span><b>Blocked, never faked</b></div>`)]);
  }else if(name==='settings'){
