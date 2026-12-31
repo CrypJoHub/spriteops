@@ -1474,7 +1474,7 @@ body:not(.sweater-on) .axill-wordmark{display:inline-flex;align-items:center;gap
  .sweater-lab{order:2!important;margin-left:auto;font-size:.85rem}
  #sweaterSwitch{order:3!important;width:52px;height:30px;padding:0;flex:none}
  .topbar .chip:not(#clock){order:5!important;display:flex!important;align-items:center;flex:none;
-  gap:.4rem;margin:0;padding:.42rem .75rem;font-size:.82rem}
+  gap:.35rem;margin:0;padding:.34rem .62rem;font-size:.76rem}
  #clock{display:none!important}
  .crumb{display:none!important}
  .dots{order:4!important;flex:1 1 calc(100% - 112px)!important;min-width:0;width:auto;display:flex;flex-wrap:nowrap!important;
@@ -1483,10 +1483,10 @@ body:not(.sweater-on) .axill-wordmark{display:inline-flex;align-items:center;gap
   -webkit-mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 22px),transparent);
   mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 22px),transparent)}
  .dots::-webkit-scrollbar{display:none}
- .dots a{flex:none!important;width:auto;height:auto;min-height:2.45rem;
-  display:inline-flex;align-items:center;gap:.42rem;scroll-snap-align:center;
-  padding:.5rem .78rem;font-size:.9rem;white-space:nowrap}
- .dots a svg{display:block;width:15px;height:15px;flex:none}
+ body:not(.sweater-on) .dots a,body.sweater-on .dots a{flex:none!important;width:auto;height:auto;min-height:2rem;
+  display:inline-flex;align-items:center;gap:.32rem;scroll-snap-align:center;
+  padding:.34rem .58rem;font-size:.78rem;letter-spacing:.01em;white-space:nowrap}
+ body:not(.sweater-on) .dots a svg,body.sweater-on .dots a svg{display:block;width:13px;height:13px;flex:none}
  body.chat-max .wrap{display:grid;grid-template-columns:minmax(0,1fr);
   grid-template-rows:auto minmax(0,1fr);height:100dvh;max-height:100dvh;
   box-sizing:border-box;padding:6px;gap:8px}
@@ -1502,7 +1502,7 @@ body:not(.sweater-on) .axill-wordmark{display:inline-flex;align-items:center;gap
  #sweaterSwitch{width:48px;height:28px}
  .topbar .chip:not(#clock){padding:.38rem .6rem;font-size:.76rem}
  .dots{flex-basis:calc(100% - 96px)!important}
- .dots a{padding:.46rem .62rem;font-size:.84rem}
+ body:not(.sweater-on) .dots a,body.sweater-on .dots a{padding:.3rem .5rem;font-size:.74rem;min-height:1.9rem}
 }
 </style>
 </head><body data-state="sleeping" data-view="overview"><div class="wrap">
