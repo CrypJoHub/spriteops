@@ -47,7 +47,10 @@ count, last archived report); owner-only buttons archive the latest
 artifact or run an upload → list → download roundtrip with SHA-256
 verification. Verified live 2026-12-31: roundtrip listed and
 download-matched, latest digest archived. File names stay owner-only;
-anonymous visitors see connection proof only.
+anonymous visitors see connection proof only. The connector menu keeps
+the important connectors at the top in this order: **Box, GitHub,
+WorkOS, Brain, Voice, Fly, Sandbox**; the full catalog also pins Box
+first and GitHub second before the remaining connected providers.
 
 ## WorkOS AuthKit sign-in
 App account sign-in via [WorkOS AuthKit](https://workos.com/docs/authkit)
