@@ -35,6 +35,20 @@ No dependencies. Python 3.10+ stdlib only.
 Secrets are never written to disk, logs, or artifacts; the reproduction
 sandbox runs with a scrubbed environment and a hard timeout.
 
+### Box archive (partner connector)
+Digests, submission/patch drafts and repo reports auto-archive to the
+**SpriteOps Archive** folder in Box through the Fly Sprites Box connector
+gateway (`spriteops/boxstore.py`): the gateway is discovered at runtime
+(`sprite.internal/v1/gateway/list?provider=box`), requests carry **no
+Authorization header** — Fly holds the Box OAuth token and attaches it
+outside the Sprite, so no Box credential ever exists on disk. The
+Artifacts page shows live Box proof (connected account, folder, file
+count, last archived report); owner-only buttons archive the latest
+artifact or run an upload → list → download roundtrip with SHA-256
+verification. Verified live 2026-12-31: roundtrip listed and
+download-matched, latest digest archived. File names stay owner-only;
+anonymous visitors see connection proof only.
+
 ## WorkOS AuthKit sign-in
 App account sign-in via [WorkOS AuthKit](https://workos.com/docs/authkit)
 (email, social, SSO), alongside per-user GitHub connect (which loads repos).
@@ -154,6 +168,8 @@ build execution, sleep and Fly controls are owner-GitHub only.
 - `POST /api/tick` — schedule wake, watch whole watchlist (owner)
 - `POST /api/watchlist {repo}` · `POST /api/repro {name,script}` (owner)
 - `POST /api/patch {title,before,after}` — draft only, human review (owner)
+- `GET /api/box` — Box connector proof (file names owner-only) ·
+  `POST /api/box {action: archive|test}` — archive latest / roundtrip (owner)
 
 ## Persistence
 SQLite + artifact files under `data/`: snapshots (diff history), runs,
@@ -173,8 +189,3 @@ usage). Sub-cent sandbox metering shows 4 decimals (e.g. $0.0003), never
 a rounded $0.00. Fly month billing is unavailable in-Sprite and shown as
 unavailable, not zero. Anonymous sees public SpriteOps only; members see
 their workspace only; owner sees global.
-
-## Box integration
-
-Box integration files are synced in `spriteops-public.zip` on the `main` branch (commit `7a04f6d43fe8cd15ac92d5fb623a1dda3aa95c78`). Existing repository files are preserved.
-
