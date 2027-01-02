@@ -80,12 +80,12 @@ class T(unittest.TestCase):
             self.assertNotIn(old, html)
     def test_log_backfill_labelled_and_phase_persisted(self):
         c = core.db(); c.execute("INSERT INTO runs(ts,source,summary,artifact) VALUES(1000,'manual','o/r: 0 change(s)','')"); c.execute("DELETE FROM meta WHERE key='events_backfilled_v2'"); c.commit(); c.close()
-        s = core.state()
+        s = core.state({"role":"owner"})
         c = core.db(); n = c.execute("SELECT COUNT(*) FROM events WHERE detail LIKE '%backfilled%'").fetchone()[0]; c.close(); self.assertGreater(n, 0)
         self.assertIsNotNone(s["events_since"])
         core.set_phase("sleeping", "Idle")
         self.assertEqual(core.phase()["name"], "sleeping")
-        self.assertTrue(any(e["kind"] == "sleeping" for e in core.state()["events"]))
+        self.assertTrue(any(e["kind"] == "sleeping" for e in core.state({"role":"owner"})["events"]))
     def test_hackathon_sweep_exact_phrasing_and_context(self):
         repos = [
             {"full_name": "CrypJoHub/aegis-stream", "name": "aegis-stream", "private": False,
@@ -115,7 +115,7 @@ class T(unittest.TestCase):
             self.assertNotIn("Added", r["answer"])
             r = core.ask("add them to watch", user=user)
             self.assertIn("Added 2 new", r["answer"]); self.assertIn("Verified", r["answer"])
-            watched = {w["repo"] for w in core.state()["watchlist"]}
+            watched = {w["repo"] for w in core.state({"role":"owner"})["watchlist"]}
             self.assertTrue({"CrypJoHub/aegis-stream", "CrypJoHub/veilprime"} <= watched)
             self.assertNotIn("CrypJoHub/tailscout", watched)
             for q in ("look through my github repos, sort the ones linked to a hackathon and add them to watch",
@@ -131,7 +131,7 @@ class T(unittest.TestCase):
     def test_connector_status_and_fallback_and_multistep(self):
         orig_cat, orig_gw, orig_probe, orig_list = (core.connectors_catalog, core.gateway_list,
                                                     core._probe, core.list_repos)
-        core.connectors_catalog = lambda: {"connectors": [
+        core.connectors_catalog = lambda actor=None: {"connectors": [
             {"provider": "github", "name": "GitHub", "connected": True, "account": "CrypJoHub"},
             {"provider": "slack", "name": "Slack", "connected": True, "account": "team"},
             {"provider": "notion", "name": "Notion", "connected": False, "account": None}],
@@ -195,7 +195,7 @@ class T(unittest.TestCase):
     def test_persistence(self):
         core.save_artifact("digest", "t", "body")
         c = core.db(); c.execute("INSERT INTO runs(ts,source,summary,artifact) VALUES(0,'test','s','a')"); c.commit(); c.close()
-        s = core.state(); self.assertTrue(s["runs"]); self.assertTrue(s["artifacts"])
+        s = core.state({"role":"owner"}); self.assertTrue(s["runs"]); self.assertTrue(s["artifacts"])
 
 if __name__ == "__main__":
     unittest.main()

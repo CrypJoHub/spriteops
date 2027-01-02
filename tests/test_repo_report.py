@@ -29,6 +29,7 @@ class RepoReport(unittest.TestCase):
         kw.setdefault("now", NOW)
         kw.setdefault("github_data", gh())
         kw.setdefault("file_mtimes", {})
+        kw.setdefault("can_global", True)
         kw.setdefault("checkpoint_data", [
             {"id": "v16", "created_at": "2026-12-29T08:56:30Z",
              "comment": "pre draft-memory fix"}])
@@ -74,7 +75,7 @@ class RepoReport(unittest.TestCase):
             RuntimeError("GitHub HTTP 404"))
         try:
             r = core.repo_report("CrypJoHub/spriteops", "today", now=NOW,
-                                 file_mtimes={}, checkpoint_data=[])
+                                 file_mtimes={}, checkpoint_data=[], can_global=True)
         finally:
             core._fetch_repo_github = orig
         self.assertIn("GitHub: unavailable (GitHub HTTP 404)", r)
@@ -97,10 +98,10 @@ class RepoReport(unittest.TestCase):
             self.assertEqual(r["action"], "repo_report")
             hist = [{"role": "user", "text": "report on CrypJoHub/spriteops"},
                     {"role": "assistant", "text": "Report on CrypJoHub/spriteops"}]
+            before = len(calls)
             r = core.ask("and yesterday?", history=hist, actor_role="anonymous")
-            self.assertEqual(r["action"], "repo_report")
-            self.assertEqual(calls[-1][0], "CrypJoHub/spriteops")
-            self.assertIn("yesterday", calls[-1][1])
+            self.assertNotEqual(r["action"], "repo_report")
+            self.assertEqual(len(calls), before)
         finally:
             core.repo_report = orig
 

@@ -114,7 +114,7 @@ def test_build_executes_within_budget_and_activity():
     out = core.execute_build("build a hello page",
                              {"index.html": "<h1>hi</h1>"})
     assert out["executed"] and out["url"].startswith("/builds/")
-    feed = core.activity_feed()
+    feed = core.activity_feed(actor={"role":"owner"})
     assert any(a["kind"] == "build" for a in feed["activity"])
     assert feed["builds"] and feed["caps"]["agent_plan"]["max_sprites"] == 3
 
@@ -136,7 +136,7 @@ def test_auto_stop():
               (time.time() - 1,)); c.commit(); c.close()
     stopped = core.auto_stop_due()
     assert stopped and stopped[0]["status"] == "running"
-    feed = core.activity_feed()
+    feed = core.activity_feed(actor={"role":"owner"})
     assert any(a["kind"] == "auto-stop" for a in feed["activity"])
 
 
@@ -278,7 +278,7 @@ def test_auto_stop_via_activity_feed():
     c = core.db()
     c.execute("UPDATE builds SET auto_stop_at=? WHERE name=?",
               (time.time() - 1, out["build"])); c.commit(); c.close()
-    feed = core.activity_feed()  # read path enforces TTL, no manual call
+    feed = core.activity_feed(actor={"role":"owner"})  # read path enforces TTL, no manual call
     row = [b for b in feed["builds"] if b["name"] == out["build"]][0]
     assert row["status"] == "stopped", row
     assert core.build_status(out["build"]) == "stopped"
@@ -329,11 +329,11 @@ def test_hackathon_sweep_show_does_not_add():
         r = core.ask("show hackathon repos in my watchlist")
         assert "Say add them" in r["answer"], r["answer"]
         assert "Owner/hack-thing" not in {
-            w["repo"] for w in core.state()["watchlist"]}
+            w["repo"] for w in core.state({"role":"owner"})["watchlist"]}
         r = core.ask("look through my repos and add the hackathon ones to watch")
         assert "Added 1 new" in r["answer"], r["answer"]
         assert "Owner/hack-thing" in {
-            w["repo"] for w in core.state()["watchlist"]}
+            w["repo"] for w in core.state({"role":"owner"})["watchlist"]}
     finally:
         core.find_hackathon_repos = orig
         c = core.db()
@@ -376,13 +376,12 @@ def test_server_smart_routes():
         out = core.execute_build("build a server probe page",
                                  {"index.html": "<h1>hi</h1>"})
         code, headers, _ = req("GET", out["url"])
-        assert code == 200
-        assert "sandbox" in (headers.get("Content-Security-Policy") or "")
+        assert code == 403  # builds are owner/admin only now
         c = core.db()
         c.execute("UPDATE builds SET status='stopped' WHERE name=?",
                   (out["build"],)); c.commit(); c.close()
         code, _, _ = req("GET", out["url"])
-        assert code == 410
+        assert code == 403  # admin-only before stopped check
     finally:
         srv.shutdown()
         for k, v in saved.items():
@@ -403,7 +402,7 @@ def test_website_build_no_stall_phase_done_and_real_page():
     assert r["action"] == "build", r
     assert r["phase"]["name"] == "done", r["phase"]  # never stuck searching
     assert "/builds/" in r["answer"]
-    feed = core.activity_feed()
+    feed = core.activity_feed(actor={"role":"owner"})
     row = [b for b in feed["builds"]
            if b["name"].startswith("landing-page-for-a-bakery")][0]
     page = (core.DATA / "builds" / row["name"] / "index.html").read_text()

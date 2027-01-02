@@ -109,14 +109,19 @@ class RouteLockdown(unittest.TestCase):
             ans = json.loads(body)["answer"].lower()
             self.assertTrue("owner-only" in ans or "read-only" in ans
                             or "nothing was built" in ans, (q, ans))
-        repos = [w["repo"] for w in core.state()["watchlist"]]
+        repos = [w["repo"] for w in core.state({"role":"owner"})["watchlist"]]
         self.assertNotIn("octo/evil", repos)
 
     def test_viewer_and_member_global_denied_workspace_scoped(self):
         for headers in (self.viewer, self.member):
             for path, body in OWNER_ROUTES:
                 code, _ = self.req("POST", path, body, headers)
-                self.assertEqual(code, 403, path)
+                if path == "/api/watchlist":
+                    # Member Manual Wake/watchlist are workspace-scoped now:
+                    # never global, and no owner connector/data is used.
+                    self.assertNotEqual(code, 403, path)
+                else:
+                    self.assertEqual(code, 403, path)
             # Signed-in: plan + TTS gate passes (empty TTS then 400s).
             code, _ = self.req("POST", "/api/build/plan",
                                {"request": "build a hello page"}, headers)

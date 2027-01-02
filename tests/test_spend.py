@@ -30,7 +30,7 @@ if __name__=="__main__": unittest.main()
 class DataTruthTests(unittest.TestCase):
     def test_anonymous_state_public_only(self):
         st=core.state({"role":"anonymous"})
-        self.assertEqual([w["repo"] for w in st["watchlist"]],["CrypJoHub/spriteops"])
+        self.assertEqual(st["watchlist"],[])  # anonymous: no owner watchlist (per-user isolation)
         self.assertEqual(st["runs"],[]); self.assertEqual(st["artifacts"],[])
         self.assertIsNone(st["totals"]["disk_bytes"])
         self.assertTrue(all(h["repo"].lower()=="crypjohub/spriteops" for h in st["hackathons"]))
