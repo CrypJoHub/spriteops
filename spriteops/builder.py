@@ -19,7 +19,9 @@ from pathlib import Path
 AGENT_PLAN = {"max_machines": 3, "max_sprites": 3, "max_volume_gb": 5,
               "credit_amounts": [5, 10, 25, 50, 100]}
 # Rough Fly list prices for estimates only, labelled as estimates in output.
-EST = {"sprite_hour": 0.02, "machine_hour": 0.01, "postgres_month": 4.0,
+# Conservative list-price estimate (2 vCPU / 4 GiB Sprite is
+# ~$0.165/hr at Fly list rates); never under-estimate credit burn.
+EST = {"sprite_hour": 0.17, "machine_hour": 0.05, "postgres_month": 4.0,
        "volume_gb_month": 0.15}
 
 

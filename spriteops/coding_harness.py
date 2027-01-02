@@ -168,10 +168,28 @@ def parse_brain_json(text):
     try:
         return json.loads(text, strict=False)
     except Exception:
-        start, end = text.find("{"), text.rfind("}")
-        if start >= 0 and end > start:
-            return json.loads(text[start:end + 1], strict=False)
+        pass
+    start = text.find("{")
+    if start < 0:
         raise ValueError("brain reply is not JSON")
+    body = text[start:]
+    # Free-brain replies regularly arrive truncated a few chars short
+    # (missing closing quote/brackets, e.g. "...char 378" parse
+    # errors on a 380-char reply). Try the intact slice, then
+    # bracket-repaired variants, before giving up.
+    candidates = [body]
+    end = body.rfind("}")
+    if end > 0:
+        candidates.append(body[:end + 1])
+    trimmed = body.rstrip().rstrip(",")
+    for suffix in ('"}]}', '"]}', "]}", "}", '"}', '"]'):
+        candidates.append(trimmed + suffix)
+    for cand in candidates:
+        try:
+            return json.loads(cand, strict=False)
+        except Exception:
+            continue
+    raise ValueError("brain reply is not JSON")
 
 
 def parse_patch_text(text):
@@ -185,7 +203,7 @@ def parse_patch_text(text):
             # pairs even with unescaped quotes/newlines in content.
             files = []
             for fm in re.finditer(
-                    r'"path"\s*:\s*"([^"]+)"\s*,\s*"content"\s*:\s*"(.*?)"\s*}\s*(?:,|\])',
+                    r'"path"\s*:\s*"([^"]+)"\s*,\s*"content"\s*:\s*"(.*?)(?:"\s*}\s*(?:,|\])|"\s*$|$)',
                     text, re.S):
                 content = fm.group(2).replace("\\n", "\n") \
                     .replace('\\"', '"')
@@ -213,10 +231,11 @@ def parse_patch_text(text):
 def brain_patch(task, repo, tree, context, feedback=""):
     prompt = (
         "You are the SpriteOps coding harness inside an ephemeral sandbox. "
-        "Make the smallest correct code change for the task. Reply with "
-        "ONLY a JSON object, no markdown fences, shaped exactly: "
-        '{"summary": "one line", "files": [{"path": "relative/path", '
-        '"content": "FULL new file content"}]}. '
+        "Make the smallest correct code change for the task. Reply in "
+        "EXACTLY this delimited format, no markdown fences, no JSON: "
+        "first line 'SUMMARY: one line', then for each file a line "
+        "'FILE: relative/path', a line '<<<CONTENT', the FULL new file "
+        "content verbatim, and a line 'CONTENT>>>'. "
         f"At most {MAX_FILES} files, each full content under "
         f"{MAX_FILE_BYTES} bytes. Only text files. Never include secrets, "
         "tokens, cookies or session data. Do not invent APIs; use the repo "
@@ -226,8 +245,12 @@ def brain_patch(task, repo, tree, context, feedback=""):
         + f"\nTracked files:\n{tree}\n\nRepo context:\n{context}")
     errors = []
     for name, url, model in PROVIDERS:
+      for attempt in (1, 2):
         payload = {"model": model, "temperature": 0.4, "max_tokens": 1500, "seed": secrets.randbelow(1000000),
-                   "messages": [{"role": "user", "content": prompt}]}
+                   "messages": [{"role": "user", "content": prompt + (
+                       "\nYour previous reply could not be parsed. Reply "
+                       "ONLY in the SUMMARY/FILE/<<<CONTENT format above."
+                       if attempt == 2 else "")}]}
         req = urllib.request.Request(
             url, data=json.dumps(payload).encode(), method="POST",
             headers={"Content-Type": "application/json",
@@ -247,9 +270,12 @@ def brain_patch(task, repo, tree, context, feedback=""):
         except urllib.error.HTTPError as e:
             errors.append(f"{name}: HTTP {e.code} (free-tier rate limit)"
                           if e.code in (402, 429) else f"{name}: HTTP {e.code}")
+            log(f"coding brain: {errors[-1]}")
+            break  # rate-limited: retrying same provider only burns quota
         except Exception as e:
             errors.append(f"{name}: {str(e)[:160]}")
-        log(f"coding brain: {errors[-1]}")
+            log(f"coding brain: {errors[-1]}")
+            # parse/empty failure: one retry with format reminder
     raise RuntimeError("free coding brain unavailable/rate-limited: "
                        + "; ".join(errors))
 
@@ -284,7 +310,9 @@ def emit_result(summary, artifacts, extra=None):
                "summary": summary}
     if extra:
         payload.update(extra)
-    log("SPRITEOPS_RESULT " + json.dumps(payload))
+    # NOT log(): log truncates to 1000 chars, which cut the JSON
+    # mid-diff and the parent silently stored an empty diff.
+    print("SPRITEOPS_RESULT " + json.dumps(payload), flush=True)
 
 
 def write_result(lines):
@@ -384,13 +412,10 @@ def do_run():
 def do_collect():
     if not WORK.is_dir():
         log("no work dir; nothing to collect")
+        emit_result("collect: no work dir", [])
         return 0
-    code, diff = run_cmd(["git", "diff"], cwd=WORK, timeout=30)
-    print(diff)
-    code, status = run_cmd(["git", "status", "--short"], cwd=WORK, timeout=30)
-    print(status)
-    if RESULT.is_file():
-        print(RESULT.read_text())
+    emit_result("collect: diff recovered from sandbox",
+                ["SANDBOX_RESULT.md"] if RESULT.is_file() else [])
     return 0
 
 

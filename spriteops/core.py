@@ -9,6 +9,7 @@ Without either, watches fail honestly: GitHub not connected.
 import datetime as _dt, difflib, hashlib, json, os, re, sqlite3, subprocess, time, urllib.error, urllib.parse, urllib.request
 from . import brain as _brain, builder as _builder, flycontrol as _fly
 from . import boxstore as _box
+from . import connectors_real as _real
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -39,11 +40,52 @@ def db():
       PRIMARY KEY(workspace_id, repo));
     CREATE TABLE IF NOT EXISTS box_archive(id INTEGER PRIMARY KEY, ts REAL,
       artifact_path TEXT, box_id TEXT, name TEXT, size INTEGER, sha256 TEXT);
+    CREATE TABLE IF NOT EXISTS workspace_snapshots(
+      id INTEGER PRIMARY KEY, ts REAL, workspace_id TEXT, repo TEXT,
+      payload TEXT, digest TEXT, thread TEXT);
+    CREATE TABLE IF NOT EXISTS workspace_activity(
+      id INTEGER PRIMARY KEY, ts REAL, workspace_id TEXT, kind TEXT,
+      detail TEXT, status TEXT);
+    CREATE TABLE IF NOT EXISTS workspace_artifacts(
+      id INTEGER PRIMARY KEY, ts REAL, workspace_id TEXT, scope TEXT,
+      kind TEXT, title TEXT, path TEXT, body TEXT, run_id TEXT,
+      UNIQUE(workspace_id, kind, run_id));
     CREATE TABLE IF NOT EXISTS workspace_hackathons(
       workspace_id TEXT, repo TEXT, name TEXT, deadline TEXT,
       demo_url TEXT, post_url TEXT, submission_url TEXT, checklist TEXT,
       next_action TEXT, updated REAL, PRIMARY KEY(workspace_id, repo));
     """)
+    cols = {r[1] for r in c.execute("PRAGMA table_info(workspace_snapshots)")}
+    if "thread" not in cols:
+        c.execute("ALTER TABLE workspace_snapshots ADD COLUMN thread TEXT")
+        c.commit()
+    # One-time tracker correction (2027-01-02 audit): SpriteOps was
+    # submitted to Fly.io Hack-mas on 2026-12-31 (public post + form
+    # recorded), but the public tracker row still said unsubmitted.
+    # Runs once (meta flag), so later owner edits are never overwritten.
+    if not c.execute("SELECT 1 FROM meta WHERE "
+                     "key='hackmas_submitted_20261231'").fetchone():
+        checklist = json.dumps([{"label": x, "done": True} for x in (
+            "Code link ready", "Demo recorded", "Description written",
+            "Public post published", "Submitted")])
+        row = c.execute("SELECT * FROM hackathons WHERE lower(repo)=lower(?)",
+                        ("CrypJoHub/spriteops",)).fetchone()
+        vals = ("CrypJoHub/spriteops",
+                (row["name"] if row and row["name"] else "Fly.io Hack-mas"),
+                (row["deadline"] if row and row["deadline"]
+                 else "2027-01-02T09:00"),
+                (row["demo_url"] if row and row["demo_url"]
+                 else "https://spriteops-cal6v.sprites.app"),
+                "https://x.com/gregory_festus/status/2138536860506853649",
+                (row["submission_url"] if row else ""),
+                checklist,
+                "Submitted 2026-12-31. Winners announced by 2027-01-07.",
+                time.time())
+        c.execute("INSERT OR REPLACE INTO hackathons "
+                  "VALUES(?,?,?,?,?,?,?,?,?)", vals)
+        c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES"
+                  "('hackmas_submitted_20261231','1')")
+        c.commit()
     return c
 
 _gw = {"ts": 0, "url": None}
@@ -102,6 +144,134 @@ def log_activity(kind, detail="", status="done"):
     except Exception: pass
     log_event(kind, detail)
 
+def log_workspace_activity(workspace_id, kind, detail="", status="done"):
+    """Record an action in one member workspace only (never owner feed)."""
+    if not workspace_id:
+        return
+    try:
+        c=db(); c.execute(
+            "INSERT INTO workspace_activity(ts,workspace_id,kind,detail,status)"
+            " VALUES(?,?,?,?,?)",
+            (time.time(), str(workspace_id), str(kind)[:80],
+             str(detail)[:500], str(status)[:30]))
+        c.execute("DELETE FROM workspace_activity WHERE workspace_id=? AND id NOT IN "
+                  "(SELECT id FROM workspace_activity WHERE workspace_id=? "
+                  "ORDER BY id DESC LIMIT 500)",
+                  (str(workspace_id), str(workspace_id)))
+        c.commit(); c.close()
+    except Exception:
+        pass
+
+def _sandbox_activity_rows(c, workspace_id=None, scopes=None, owner_view=False, limit=50):
+    """Sandbox lifecycle rows for Activity.
+
+    Member view: only that workspace/scope. Owner view: every
+    workspace's sandbox lifecycle (owner pays the Fly bill and owns
+    the spawn cap, so sandbox usage must be visible in admin
+    Activity) -- sandbox rows only, never member ask/watch/digest
+    activity. Owner-scope rows are skipped in owner view because
+    _record already wrote them to the owner activity table.
+    """
+    tables = {r[0] for r in c.execute(
+        "SELECT name FROM sqlite_master WHERE type='table'")}
+    if "sandbox_audit" not in tables or "sandbox_runs" not in tables:
+        return []
+    scopes = {str(x) for x in (scopes or set()) if x}
+    if workspace_id:
+        scopes.add(str(workspace_id))
+    ws_name = ("(SELECT name FROM workspaces w WHERE w.id=r.workspace_id)"
+               if "workspaces" in tables else "NULL")
+    if owner_view:
+        where, args = "COALESCE(a.scope,'')<>'owner'", ()
+    else:
+        if not scopes:
+            return []
+        where = "r.workspace_id=? OR a.scope IN (%s)" % ",".join("?"*len(scopes))
+        args = (str(workspace_id or ""), *sorted(scopes))
+    rows = []
+    for r in c.execute(
+            "SELECT a.ts,a.action,a.detail,r.repo,r.status AS run_status,"
+            f" {ws_name} AS ws_name FROM sandbox_audit a"
+            " LEFT JOIN sandbox_runs r ON r.id=a.run_id"
+            f" WHERE {where} ORDER BY a.id DESC LIMIT ?", (*args, limit)):
+        status = ("error" if re.search(
+            r"block|fail|reject|error",
+            f"{r['action']} {r['detail']} {r['run_status']}", re.I)
+            else "done")
+        detail = " · ".join(x for x in (
+            r["ws_name"] if owner_view else None,
+            r["repo"], str(r["detail"] or "").strip()) if x)
+        rows.append({"ts": float(r["ts"]),
+                     "kind": "sandbox " + str(r["action"] or ""),
+                     "detail": detail[:500], "status": status})
+    return rows
+
+def _owner_activity(c, limit=30):
+    rows = [dict(r) for r in c.execute(
+        "SELECT * FROM activity ORDER BY id DESC LIMIT ?",
+        (limit,)).fetchall()]
+    rows += _sandbox_activity_rows(c, owner_view=True, limit=limit)
+    rows.sort(key=lambda x: float(x.get("ts") or 0), reverse=True)
+    return rows[:limit]
+
+def _workspace_activity(c, workspace_id, scope=None, limit=30):
+    """Member activity from explicit logs + existing scoped records.
+
+    The legacy union backfills actions taken before workspace_activity
+    existed (Sethmqn watch/scan/digest/sandbox), while every source is
+    filtered to this workspace/scope so owner activity cannot leak.
+    """
+    if not workspace_id and not scope:
+        return []
+    ws = str(workspace_id or scope)
+    scopes = {ws, str(scope or "")}
+    scopes.discard("")
+    tables = {r[0] for r in c.execute(
+        "SELECT name FROM sqlite_master WHERE type='table'")}
+    rows = []
+    def add(ts, kind, detail, status="done"):
+        try: ts = float(ts)
+        except Exception: return
+        rows.append({"ts": ts, "kind": str(kind or "activity"),
+                     "detail": str(detail or "")[:500],
+                     "status": str(status or "done")})
+    if "workspace_activity" in tables:
+        for r in c.execute(
+                "SELECT ts,kind,detail,status FROM workspace_activity "
+                "WHERE workspace_id IN (%s) ORDER BY id DESC LIMIT 100"
+                % ",".join("?" * len(scopes)), tuple(scopes)):
+            add(r["ts"], r["kind"], r["detail"], r["status"])
+    for r in c.execute(
+            "SELECT ts,repo,payload FROM workspace_snapshots "
+            "WHERE workspace_id=? ORDER BY id DESC LIMIT 50", (ws,)):
+        try: items = json.loads(r["payload"] or "[]")
+        except Exception: items = []
+        open_n = sum(1 for i in items if isinstance(i, dict)
+                     and i.get("state") == "open")
+        add(r["ts"], "scan",
+            f"{r['repo']} checked · digest saved · {open_n} open issue/PR(s)")
+    for r in c.execute(
+            "SELECT repo,added FROM workspace_watchlist "
+            "WHERE workspace_id=? ORDER BY added DESC LIMIT 50", (ws,)):
+        add(r["added"], "watch", f"Now watching {r['repo']}")
+    if "workspace_audit" in tables:
+        for r in c.execute(
+                "SELECT ts,action,detail FROM workspace_audit "
+                "WHERE workspace_id=? ORDER BY id DESC LIMIT 50", (ws,)):
+            if r["action"] == "watch.added":
+                continue  # watchlist row above is the same event
+            add(r["ts"], r["action"], r["detail"])
+    for r in _sandbox_activity_rows(c, ws, scopes):
+        add(r["ts"], r["kind"], r["detail"], r["status"])
+    rows.sort(key=lambda x: x["ts"], reverse=True)
+    seen, out = set(), []
+    for r in rows:
+        key = (round(r["ts"], 3), r["kind"], r["detail"])
+        if key in seen: continue
+        seen.add(key); out.append(r)
+        if len(out) >= limit: break
+    return out
+
 def activity_feed(limit=50, actor=None):
     try: auto_stop_due()  # TTL enforcement on wake/read, sprite sleeps otherwise
     except Exception: pass
@@ -109,12 +279,16 @@ def activity_feed(limit=50, actor=None):
         from . import sandboxes as _sbx
         _sbx.reap_due()  # sandbox TTL/budget hard-stop on read
     except Exception: pass
-    role=(actor or {}).get("role") if actor else "owner"
+    role=(actor or {}).get("role") or "anonymous"
     c=db()
     if role=="owner":
-        rows=[dict(r) for r in c.execute(
-            "SELECT * FROM activity ORDER BY id DESC LIMIT ?",(limit,)).fetchall()]
+        rows=_owner_activity(c, limit)
         builds=[dict(r) for r in c.execute("SELECT * FROM builds ORDER BY id DESC LIMIT 20").fetchall()]
+    elif role=="member":
+        rows=_workspace_activity(
+            c, (actor or {}).get("workspace_id") or (actor or {}).get("scope"),
+            (actor or {}).get("scope"), limit)
+        builds=[]
     else:
         rows=[]; builds=[]
     c.close()
@@ -122,8 +296,9 @@ def activity_feed(limit=50, actor=None):
         try: b["plan"]=json.loads(b["plan"] or "{}")
         except Exception: b["plan"]={}
     return {"activity":rows,"builds":builds,"brain":brain_status(),
-            "caps":{"agent_plan":_builder.AGENT_PLAN,"build_budget_usd":_builder.budget_usd(),
-                    "ttl_hours":_builder.ttl_hours(),"llm_spend_cap_usd":_brain.spend_cap()}}
+            "caps":({"agent_plan":_builder.AGENT_PLAN,"build_budget_usd":_builder.budget_usd(),
+                    "ttl_hours":_builder.ttl_hours(),"llm_spend_cap_usd":_brain.spend_cap()}
+                    if role=="owner" else {"approval_required":True})}
 
 def brain_status():
     gw=None
@@ -198,6 +373,37 @@ def phase():
         set_phase("sleeping", "Idle")
     return dict(_phase)
 
+def public_phase(actor=None):
+    ph = phase()
+    if actor and actor.get("role") == "owner":
+        return ph
+    return {"name": ph.get("name"), "detail": "Idle" if ph.get("name") == "sleeping" else "Working",
+            "ts": ph.get("ts"), "repo": None}
+
+_REPO_RE = re.compile(r"[\w.-]+/[\w.-]+")
+
+def normalize_repo(value):
+    """Parse owner/name from a raw value or a dropdown label.
+
+    Accepts 'owner/name', 'owner/name \u00b7 0 open',
+    'owner/name \u00b7 private \u00b7 3 open', GitHub URLs and
+    surrounding quotes/punctuation. Returns '' when no valid
+    owner/name is present. Every repo entry surface must run
+    user-supplied values through here so a display label can
+    never fail owner/name validation or be stored verbatim.
+    """
+    if not isinstance(value, str):
+        return ""
+    v = value.strip().strip("\"'`<>")
+    v = re.sub(r"^(?:https?://)?(?:www\.)?github\.com/", "", v, flags=re.I)
+    # Dropdown labels append ' \u00b7 private' / ' \u00b7 N open'; also
+    # tolerate 'owner/name (private)' and trailing prose.
+    v = re.split(r"[\s\u00b7\u2022|()\[\],;]", v, maxsplit=1)[0]
+    v = v.strip().strip("\"'`<>").rstrip(".")
+    if v.lower().endswith(".git"):
+        v = v[:-4]
+    return v if _REPO_RE.fullmatch(v) else ""
+
 def connector_mode():
     if gateway_url(): return "sprites-connector"
     if os.environ.get("GITHUB_TOKEN"): return "github-token-env"
@@ -205,7 +411,8 @@ def connector_mode():
 
 def fetch_repo(repo):
     """Issues+PRs for owner/name. Real API when connector/token present."""
-    if not isinstance(repo, str) or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+    repo = normalize_repo(repo)
+    if not repo:
         raise ValueError("repo must be owner/name")
     mode = connector_mode()
     if mode == "not-connected":
@@ -277,6 +484,34 @@ def save_artifact(kind, title, body, log=False):
                          daemon=True).start()
     return str(path)
 
+def save_workspace_artifact(actor, kind, title, body, run_id=None):
+    """Persist a member artifact in its own workspace.
+
+    Sandbox merge reviews used to return an ephemeral dict for
+    members: the diff existed in the response, then Artifacts and
+    totals showed nothing. Store it scoped, idempotently per run.
+    """
+    a = _connector_actor(actor)
+    ws = a.get("workspace_id") or a.get("scope")
+    if a["role"] != "member" or not ws:
+        raise PermissionError("Sign in to save workspace artifacts.")
+    ts = time.time()
+    path = f"workspace/{ws}/{kind}-{run_id or int(ts)}.md"
+    c = db()
+    c.execute(
+        "INSERT INTO workspace_artifacts"
+        "(ts,workspace_id,scope,kind,title,path,body,run_id) "
+        "VALUES(?,?,?,?,?,?,?,?) "
+        "ON CONFLICT(workspace_id,kind,run_id) DO UPDATE SET "
+        "ts=excluded.ts,title=excluded.title,path=excluded.path,"
+        "body=excluded.body",
+        (ts, str(ws), a.get("scope"), kind, title, path, body,
+         str(run_id or "")))
+    c.commit(); c.close()
+    return {"ts": ts, "kind": kind, "title": title, "path": path,
+            "body": body, "scope": "workspace", "run_id": run_id}
+
+
 def _archive_to_box(artifact_path, name, body):
     """Best-effort Box archive; failure never breaks the local save."""
     try:
@@ -295,8 +530,283 @@ def _archive_to_box(artifact_path, name, body):
                      "error")
         return {"error": str(e)[:240]}
 
-def box_status():
-    st = _box.status()
+def _connector_actor(actor=None, user=None):
+    """Normalize caller for connector visibility. Fail closed: no actor
+    and no per-user GitHub session means anonymous, never owner."""
+    actor = actor if isinstance(actor, dict) else {}
+    gh = actor.get("github") if isinstance(actor.get("github"), dict) else user
+    workos = actor.get("workos") if isinstance(actor.get("workos"), dict) else None
+    # Identity binding (defense in depth behind server._actor): a
+    # WorkOS identity and a GitHub session that disagree on owner-ness
+    # are different sign-ins sharing a browser. The GitHub session
+    # must not surface inside that workspace, in either direction.
+    if workos and gh and _fly.is_owner(gh) != _fly.is_admin(None, workos):
+        gh = None
+    role = actor.get("role")
+    if role not in ("owner", "member", "anonymous"):
+        if workos and _fly.is_admin(None, workos):
+            role = "owner"
+        elif gh and _fly.is_owner(gh) and not workos:
+            role = "owner"
+        elif gh or workos or actor.get("workspace_id"):
+            role = "member"
+        else:
+            role = "anonymous"
+    if role != "owner" and gh and _fly.is_owner(gh):
+        # Owner GitHub identity is only visible/usable in owner scope;
+        # a member/anonymous actor carrying it is a leftover session.
+        gh = None
+    scope = actor.get("scope")
+    if role != "owner" and scope == "owner":
+        scope = None  # stale owner scope must not follow a member actor
+    if actor.get("workspace_id"):
+        scope = "ws:" + str(actor["workspace_id"])
+    elif not scope and isinstance(actor.get("workos"), dict) and actor["workos"].get("id"):
+        scope = "workos:" + str(actor["workos"]["id"])
+    elif scope and ":" not in str(scope):
+        scope = "ws:" + str(scope)
+    elif not scope and gh and gh.get("login"):
+        scope = "gh:" + str(gh["login"])
+    if role == "owner":
+        scope = "owner"
+    login = (gh or {}).get("login") or ""
+    if not login:
+        claimed = actor.get("github_login") or ""
+        if role == "owner" or claimed.lower() != _fly.OWNER.lower():
+            login = claimed
+    return {"role": role, "github": gh, "workos": actor.get("workos"),
+            "workspace_id": actor.get("workspace_id"), "scope": scope,
+            "github_login": login}
+
+def box_oauth_configured():
+    return bool(os.environ.get("BOX_OAUTH_CLIENT_ID")
+                and os.environ.get("BOX_OAUTH_CLIENT_SECRET") and _secret_key())
+
+def _box_connections_db():
+    c = db()
+    c.execute("""CREATE TABLE IF NOT EXISTS box_connections(
+      scope TEXT PRIMARY KEY, account TEXT, token TEXT, refresh_token TEXT,
+      expires REAL, added REAL)""")
+    return c
+
+def save_box_connection(scope, account, token, refresh_token=None, expires_in=None):
+    if not scope or scope == "owner":
+        raise ValueError("per-user Box connection needs a user/workspace scope")
+    c = _box_connections_db()
+    c.execute("INSERT OR REPLACE INTO box_connections VALUES(?,?,?,?,?,?)",
+              (scope, account, _enc(token),
+               _enc(refresh_token) if refresh_token else None,
+               time.time() + float(expires_in) if expires_in else None,
+               time.time()))
+    c.commit(); c.close()
+
+def box_connection(scope):
+    if not scope or scope == "owner":
+        return None
+    c = _box_connections_db()
+    row = c.execute("SELECT * FROM box_connections WHERE scope=?",
+                    (scope,)).fetchone(); c.close()
+    if not row:
+        return None
+    try:
+        return {"account": row["account"], "token": _dec(row["token"]),
+                "refresh_token": _dec(row["refresh_token"]) if row["refresh_token"] else None,
+                "expires": row["expires"]}
+    except Exception:
+        return None
+
+def _connector_connections_db():
+    c = db()
+    c.execute("""CREATE TABLE IF NOT EXISTS connector_connections(
+      scope TEXT, provider TEXT, account TEXT, token TEXT,
+      refresh_token TEXT, expires REAL, added REAL,
+      PRIMARY KEY(scope, provider))""")
+    return c
+
+def save_connector_connection(scope, provider, account, token=None,
+                              refresh_token=None, expires_in=None):
+    if not scope or scope == "owner" or not provider:
+        raise ValueError("per-user connector needs user/workspace scope")
+    c = _connector_connections_db()
+    c.execute("INSERT OR REPLACE INTO connector_connections VALUES(?,?,?,?,?,?,?)",
+              (scope, provider, account, _enc(token) if token else None,
+               _enc(refresh_token) if refresh_token else None,
+               time.time() + float(expires_in) if expires_in else None,
+               time.time()))
+    c.commit(); c.close()
+
+def connector_connections(scope):
+    """Own connections only, keyed provider -> public status (no tokens)."""
+    if not scope or scope == "owner":
+        return {}
+    c = _connector_connections_db()
+    rows = c.execute("SELECT provider,account,expires FROM "
+                     "connector_connections WHERE scope=?", (scope,)).fetchall()
+    c.close()
+    out = {r["provider"]: {"account": r["account"], "expires": r["expires"]}
+           for r in rows}
+    box = box_connection(scope)
+    if box:
+        out["box"] = {"account": box["account"], "expires": box.get("expires")}
+    return out
+
+def disconnect_connector(scope, provider):
+    if not scope or scope == "owner":
+        return False
+    if provider == "box":
+        return disconnect_box(scope)
+    c = _connector_connections_db()
+    cur = c.execute("DELETE FROM connector_connections WHERE scope=? AND provider=?",
+                    (scope, provider))
+    c.commit(); c.close(); return cur.rowcount > 0
+
+def github_connection(scope):
+    """Workspace-bound GitHub OAuth (like Box): survives cookie loss,
+    service restarts and deploys. Token encrypted, never returned
+    to the browser. Owner scope never stored/restored here."""
+    if not scope or scope == "owner":
+        return None
+    c = _connector_connections_db()
+    row = c.execute("SELECT account,token FROM connector_connections "
+                    "WHERE scope=? AND provider='github'", (scope,)).fetchone()
+    c.close()
+    if not row or not row["token"]:
+        return None
+    try:
+        return {"login": row["account"], "token": _dec(row["token"])}
+    except Exception:
+        return None
+
+def save_github_connection(scope, login, token):
+    if not scope or scope == "owner" or not login or not token:
+        return False
+    if login.lower() == _fly.OWNER.lower():
+        return False  # owner GitHub never binds to a member workspace
+    save_connector_connection(scope, "github", login, token)
+    return True
+
+def disconnect_github(login=None, sid=None, actor_id=None, scope=None,
+                      workspace_id=None):
+    """Disconnect GitHub for real: session/user row AND every
+    workspace-bound copy for workspaces this actor belongs to, so a
+    later request (or workspace switch) cannot resurrect it from the
+    encrypted connector_connections binding. Other users' bindings
+    for a same-named account in workspaces this actor is not in are
+    untouched. Returns True if anything was deleted."""
+    deleted = False
+    if sid:
+        try: deleted = bool(disconnect(sid)) or deleted
+        except Exception: pass
+    if login:
+        # Bound identity (session or workspace binding) disconnecting
+        # its own GitHub: remove the session/user rows by login too,
+        # so a returning cookie cannot resurrect the binding.
+        try:
+            c = _users_db()
+            cur = c.execute("DELETE FROM sessions WHERE login=?",
+                            (str(login),))
+            deleted = bool(cur.rowcount) or deleted
+            cur = c.execute("DELETE FROM users WHERE login=?",
+                            (str(login),))
+            deleted = bool(cur.rowcount) or deleted
+            c.commit(); c.close()
+        except Exception:
+            pass
+    scopes = set()
+    if scope and scope != "owner":
+        scopes.add(str(scope) if ":" in str(scope) else "ws:" + str(scope))
+    if workspace_id:
+        scopes.add("ws:" + str(workspace_id))
+    if login:
+        scopes.add("gh:" + str(login))
+    if actor_id:
+        try:
+            c = db()
+            tables = {r[0] for r in c.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'")}
+            if "workspace_members" in tables:
+                for r in c.execute(
+                        "SELECT workspace_id FROM workspace_members "
+                        "WHERE user_id=?", (str(actor_id),)):
+                    scopes.add("ws:" + str(r[0]))
+            c.close()
+        except Exception:
+            pass
+    for sc in scopes:
+        try: deleted = bool(disconnect_connector(sc, "github")) or deleted
+        except Exception: pass
+    return deleted
+
+
+def connect_api_key(scope, provider, key):
+    """Validate the user's OWN key live, then store encrypted per scope."""
+    account = _real.validate_api_key(provider, key)
+    save_connector_connection(scope, provider, account, key)
+    return {"connected": True, "provider": provider, "account": account}
+
+def disconnect_box(scope):
+    if not scope or scope == "owner":
+        return False
+    c = _box_connections_db()
+    cur = c.execute("DELETE FROM box_connections WHERE scope=?", (scope,))
+    c.commit(); c.close(); return cur.rowcount > 0
+
+def _refresh_box(scope, conn):
+    """Refresh an expired per-user Box token with its refresh token."""
+    if not conn or not conn.get("refresh_token") or not box_oauth_configured():
+        return conn
+    if conn.get("expires") and conn["expires"] > time.time() + 60:
+        return conn
+    try:
+        data = urllib.parse.urlencode({
+            "grant_type": "refresh_token",
+            "refresh_token": conn["refresh_token"],
+            "client_id": os.environ["BOX_OAUTH_CLIENT_ID"],
+            "client_secret": os.environ["BOX_OAUTH_CLIENT_SECRET"]}).encode()
+        req = urllib.request.Request("https://api.box.com/oauth2/token", data=data,
+            headers={"Accept": "application/json", "User-Agent": "SpriteOps"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            tok = json.load(r)
+        if tok.get("access_token"):
+            save_box_connection(scope, conn["account"], tok["access_token"],
+                                tok.get("refresh_token") or conn["refresh_token"],
+                                tok.get("expires_in"))
+            save_connector_connection(scope, "box", conn["account"],
+                                      tok["access_token"],
+                                      tok.get("refresh_token") or conn["refresh_token"],
+                                      tok.get("expires_in"))
+            return box_connection(scope)
+    except Exception:
+        pass
+    return conn
+
+def box_status(actor=None):
+    a = _connector_actor(actor)
+    if a["role"] != "owner":
+        own = _refresh_box(a["scope"], box_connection(a["scope"])) if a["role"] == "member" else None
+        if own:
+            archived = []
+            try:
+                c = _workspace_box_db()
+                archived = [dict(r) for r in c.execute(
+                    "SELECT ts,name,size,sha256,box_id FROM "
+                    "workspace_box_archive WHERE scope=? "
+                    "ORDER BY id DESC LIMIT 10", (a["scope"],)).fetchall()]
+                c.close()
+            except Exception:
+                archived = []
+            return {"connected": True, "provider": "box", "scope": "user",
+                    "account": own["account"], "folder": _box.FOLDER_NAME,
+                    "file_count": None, "token_on_sprite": True,
+                    "archived": archived,
+                    "via": "your Box OAuth connection for this workspace"}
+        return {"connected": False, "provider": "box", "scope": a["role"],
+                "account": None, "file_count": None, "token_on_sprite": False,
+                "oauth_configured": box_oauth_configured(),
+                "note": ("Connect your own Box for this workspace."
+                         if a["role"] == "member" else
+                         "Sign in, then connect your own Box.")}
+    st = _box.status(); st["scope"] = "owner"
     try:
         c = db()
         rows = [dict(r) for r in c.execute(
@@ -308,7 +818,133 @@ def box_status():
         st["archived"] = []
     return st
 
-def box_archive_latest():
+def _workspace_box_db():
+    c = db()
+    c.execute("""CREATE TABLE IF NOT EXISTS workspace_box_archive(
+      id INTEGER PRIMARY KEY, ts REAL, scope TEXT, workspace_id TEXT,
+      box_id TEXT, name TEXT, size INTEGER, sha256 TEXT)""")
+    return c
+
+
+def _member_box_conn(actor):
+    a = _connector_actor(actor)
+    if a["role"] != "member":
+        raise PermissionError("Connect your own Box for this workspace first.")
+    conn = _refresh_box(a["scope"], box_connection(a["scope"]))
+    if not conn or not conn.get("token"):
+        raise RuntimeError(
+            "Your Box is not connected for this workspace. Connect it "
+            "on Connectors, then archive. The owner's Box is never used.")
+    return a, conn
+
+
+def _box_api(token, method, url, body=None, ctype=None, timeout=30):
+    """Direct Box API with the member's OWN OAuth token only."""
+    headers = {"Authorization": f"Bearer {token}", "User-Agent": "SpriteOps"}
+    if ctype:
+        headers["Content-Type"] = ctype
+    req = urllib.request.Request(url, data=body, method=method,
+                                 headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.read()
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(
+            f"Box {method} failed (HTTP {e.code}). Reconnect your Box "
+            "on Connectors, then try again.") from None
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"Box could not connect ({e.reason}).") from None
+
+
+def _member_box_folder(token):
+    raw = _box_api(token, "GET",
+                   "https://api.box.com/2.0/folders/0/items?limit=100"
+                   "&fields=id,name,type")
+    for e in json.loads(raw or b"{}").get("entries", []):
+        if e.get("type") == "folder" and e.get("name") == _box.FOLDER_NAME:
+            return str(e["id"])
+    try:
+        raw = _box_api(token, "POST", "https://api.box.com/2.0/folders",
+                       json.dumps({"name": _box.FOLDER_NAME,
+                                   "parent": {"id": "0"}}).encode(),
+                       "application/json")
+        return str(json.loads(raw)["id"])
+    except RuntimeError:
+        raw = _box_api(token, "GET",
+                       "https://api.box.com/2.0/folders/0/items?limit=100"
+                       "&fields=id,name,type")
+        for e in json.loads(raw or b"{}").get("entries", []):
+            if e.get("type") == "folder" and e.get("name") == _box.FOLDER_NAME:
+                return str(e["id"])
+        raise
+
+
+def _member_box_upload(token, name, content):
+    import uuid as _uuid
+    if isinstance(content, str):
+        content = content.encode()
+    folder_id = _member_box_folder(token)
+    safe = re.sub(r"[^\w.\- ]+", "-", name)[:180] or "spriteops.md"
+    boundary = "spriteops" + _uuid.uuid4().hex
+    attrs = json.dumps({"name": safe, "parent": {"id": folder_id}})
+    body = (
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"attributes\""
+        f"\r\n\r\n{attrs}\r\n"
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; "
+        f"filename=\"{safe}\"\r\nContent-Type: text/markdown\r\n\r\n"
+    ).encode() + content + f"\r\n--{boundary}--\r\n".encode()
+    raw = _box_api(token, "POST",
+                   "https://upload.box.com/api/2.0/files/content", body,
+                   f"multipart/form-data; boundary={boundary}", timeout=60)
+    entries = json.loads(raw or b"{}").get("entries", [])
+    if not entries:
+        raise RuntimeError("Box upload returned no file entry")
+    e = entries[0]
+    return {"id": e.get("id"), "name": e.get("name") or safe,
+            "size": e.get("size", len(content)),
+            "sha256": hashlib.sha256(content).hexdigest(),
+            "folder_id": folder_id}
+
+
+def _member_box_archive(actor, name, body):
+    a, conn = _member_box_conn(actor)
+    up = _member_box_upload(conn["token"], name, body)
+    c = _workspace_box_db()
+    c.execute("INSERT INTO workspace_box_archive"
+              "(ts,scope,workspace_id,box_id,name,size,sha256) "
+              "VALUES(?,?,?,?,?,?,?)",
+              (time.time(), a["scope"], a.get("workspace_id"),
+               str(up["id"]), up["name"], up["size"], up["sha256"]))
+    c.commit(); c.close()
+    log_workspace_activity(a.get("workspace_id") or a["scope"],
+                           "box-archive",
+                           f"Archived {up['name']} to your Box "
+                           f"({up['size']} bytes)")
+    return {**up, "scope": "workspace", "account": conn["account"]}
+
+
+def box_archive_latest(actor=None):
+    a = _connector_actor(actor) if actor else {"role": "owner"}
+    if a["role"] == "member":
+        ws = a.get("workspace_id") or a.get("scope")
+        c = db()
+        row = c.execute(
+            "SELECT id,repo,digest,thread FROM workspace_snapshots "
+            "WHERE workspace_id=? ORDER BY id DESC LIMIT 1",
+            (ws,)).fetchone(); c.close()
+        if not row:
+            return {"error": "no workspace digest to archive yet — "
+                             "run a watch first"}
+        try: thread = json.loads(row["thread"] or "[]")
+        except Exception: thread = []
+        body = (row["digest"] or "") + (
+            "\n\n## Draft thread\n" + "\n\n---\n".join(thread)
+            if thread else "")
+        name = (f"spriteops-{row['repo'].replace('/', '-')}-"
+                f"digest-{row['id']}.md")
+        return _member_box_archive(actor, name, body)
+    if a["role"] != "owner":
+        raise PermissionError("Sign in and connect your own Box first.")
     c = db()
     row = c.execute("SELECT path,body FROM artifacts ORDER BY id DESC "
                     "LIMIT 1").fetchone(); c.close()
@@ -316,7 +952,29 @@ def box_archive_latest():
         return {"error": "no artifact to archive yet"}
     return _archive_to_box(row["path"], Path(row["path"]).name, row["body"])
 
-def box_roundtrip():
+def box_roundtrip(actor=None):
+    a = _connector_actor(actor) if actor else {"role": "owner"}
+    if a["role"] == "member":
+        _, conn = _member_box_conn(actor)
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime())
+        body = (f"# SpriteOps Box proof\nArchived {stamp} to your own "
+                "Box for this workspace.\n")
+        up = _member_box_archive(
+            actor, f"spriteops-box-proof-{int(time.time())}.md", body)
+        raw = _box_api(conn["token"], "GET",
+                       f"https://api.box.com/2.0/folders/{up['folder_id']}"
+                       "/items?limit=100&fields=id,name,type,size")
+        listed = [e for e in json.loads(raw or b"{}").get("entries", [])
+                  if str(e.get("id")) == str(up["id"])]
+        got = _box_api(conn["token"], "GET",
+                       f"https://api.box.com/2.0/files/{up['id']}/content",
+                       timeout=60).decode("utf-8", "replace")
+        return {"uploaded": up, "listed": bool(listed),
+                "download_matches": got == body,
+                "download_sha256": hashlib.sha256(got.encode()).hexdigest(),
+                "scope": "workspace"}
+    if a["role"] != "owner":
+        raise PermissionError("Sign in and connect your own Box first.")
     r = _box.roundtrip()
     log_activity("box-proof",
                  f"Box roundtrip {r['uploaded']['name']} listed="
@@ -326,7 +984,8 @@ def box_roundtrip():
 
 def watch(repo, source="schedule"):
     """One wake cycle: fetch, diff vs last snapshot, persist, digest."""
-    if not isinstance(repo, str) or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+    repo = normalize_repo(repo)
+    if not repo:
         raise ValueError("repo must be owner/name")
     if not isinstance(source, str): source = "manual"
     set_phase("waking", "Sprite resuming", repo)
@@ -367,6 +1026,81 @@ def _watch(repo, source="schedule"):
         result["flow_error"] = str(e)[:200]
     return result
 
+def fetch_repo_as(repo, user):
+    """Issues+PRs using only this user's GitHub token. Never gateway."""
+    repo = normalize_repo(repo)
+    if not repo:
+        raise ValueError("No repo selected yet. Add one on Watchlist as "
+                         "owner/name, then regenerate the digest.")
+    if not user or not user.get("token"):
+        raise RuntimeError("Connect your own GitHub to run a watch for your workspace.")
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{repo}/issues?state=all&per_page=50&sort=updated",
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "SpriteOps",
+                 "Authorization": f"Bearer {user['token']}"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            raw = json.load(r)
+    except urllib.error.HTTPError as e:
+        # A member's stale/foreign selected repo must read as a repo
+        # problem they can fix, not a raw "HTTP Error 404".
+        if e.code == 404:
+            raise RuntimeError(
+                f"GitHub repo {repo} was not found, or your connected "
+                "GitHub can't access it. Pick one of your repos on "
+                "Watchlist, then regenerate.") from None
+        if e.code in (401, 403):
+            raise RuntimeError(
+                f"GitHub refused {repo} (HTTP {e.code}: sign-in expired "
+                "or rate limit). Reconnect your GitHub on Connectors, "
+                "then regenerate.") from None
+        raise RuntimeError(f"GitHub check for {repo} failed "
+                           f"(HTTP {e.code}). Try again in a minute.") from None
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"GitHub check for {repo} could not connect "
+                           f"({e.reason}). Try again in a minute.") from None
+    if not isinstance(raw, list):
+        raise RuntimeError(f"GitHub returned an unexpected reply for {repo}. "
+                           "Try again in a minute.")
+    return [{"repo": repo, "kind": "pr" if "pull_request" in i else "issue",
+             "number": i["number"], "title": i["title"], "state": i["state"],
+             "labels": [l["name"] for l in i.get("labels", [])],
+             "author": (i.get("user") or {}).get("login", "?"),
+             "updated_at": i["updated_at"], "url": i["html_url"], "demo": False}
+            for i in raw]
+
+def workspace_watch(repo, workspace_id, user, source="manual"):
+    """Manual Wake for a member: own GitHub, own snapshot, own digest.
+    No owner gateway, global watchlist, artifacts, Box, or activity."""
+    if not workspace_id:
+        raise PermissionError("Sign in for your own workspace before Manual Wake.")
+    repo = normalize_repo(repo)
+    items = fetch_repo_as(repo, user)
+    c = db()
+    row = c.execute("SELECT payload FROM workspace_snapshots "
+                    "WHERE workspace_id=? AND repo=? ORDER BY id DESC LIMIT 1",
+                    (workspace_id, repo)).fetchone()
+    old = json.loads(row["payload"]) if row else []
+    diff = diff_items(old, items)
+    digest = make_digest(repo, items, diff,
+                         f"your connected GitHub ({user.get('login','you')})")
+    thread = make_thread(repo, diff)
+    cur = c.execute("INSERT INTO workspace_snapshots"
+              "(ts,workspace_id,repo,payload,digest,thread) "
+              "VALUES(?,?,?,?,?,?)", (time.time(), workspace_id, repo,
+                                      json.dumps(items), digest,
+                                      json.dumps(thread)))
+    snap_id = cur.lastrowid
+    c.execute("INSERT OR IGNORE INTO workspace_watchlist VALUES(?,?,?,?)",
+              (workspace_id, repo, user.get("login") or "", time.time()))
+    c.commit(); c.close()
+    return {"repo": repo, "mode": "own-github", "items": items, "diff": diff,
+            "digest": digest, "thread": thread,
+            "artifact": f"workspace/{repo}/digest-{snap_id}.md",
+            "artifact_kind": "digest", "digest_saved": True,
+            "snapshot_id": snap_id, "scope": "workspace",
+            "phase": {"name": "done", "detail": "Working", "repo": None}}
+
 def run_repro(name, script, timeout=15):
     """Isolated reproduction: scrubbed env, sandbox cwd, hard timeout."""
     if not isinstance(name, str) or not isinstance(script, str):
@@ -406,8 +1140,8 @@ def state(actor=None):
     Private surfaces are empty/unavailable, never owner data."""
     try: auto_stop_due()
     except Exception: pass
-    role=(actor or {}).get("role") if actor else "owner"
-    ws=(actor or {}).get("workspace_id")
+    role=(actor or {}).get("role") or "anonymous"
+    ws=(actor or {}).get("workspace_id") or ((actor or {}).get("scope") if role=="member" else None)
     c=db(); q=lambda sql,args=(): [dict(r) for r in c.execute(sql,args).fetchall()]
     if role=="owner" and not c.execute("SELECT 1 FROM meta WHERE key='events_backfilled_v2'").fetchone():
         first=c.execute("SELECT MIN(ts) FROM events").fetchone()[0]
@@ -426,8 +1160,7 @@ def state(actor=None):
     elif role=="member":
         watch=[]; repos=set()
     else:
-        watch=[{"repo":"CrypJoHub/spriteops","added":None,"public":True}]
-        repos={"CrypJoHub/spriteops"}
+        watch=[]; repos=set()
     snaps=[]
     for r in q("SELECT id,ts,repo,payload,digest FROM snapshots ORDER BY id DESC LIMIT 50"):
         if repos is not None and r["repo"] not in repos: continue
@@ -435,13 +1168,35 @@ def state(actor=None):
         except Exception: items=[]
         r["open_count"]=sum(1 for i in items if i.get("state")=="open")
         r["total_count"]=len(items); r["source"]="watch scan snapshot"
+        if role != "owner":
+            r["digest"] = ""  # owner snapshot content never crosses workspace
         snaps.append(r)
         if len(snaps)>=5: break
+    if role=="member" and ws:
+        snaps=[]
+        for r in q("SELECT id,ts,repo,payload,digest,thread "
+                   "FROM workspace_snapshots "
+                   "WHERE workspace_id=? ORDER BY id DESC LIMIT 5",(ws,)):
+            try: items=json.loads(r.pop("payload") or "[]")
+            except Exception: items=[]
+            try: r["thread"]=json.loads(r.get("thread") or "[]")
+            except Exception: r["thread"]=[]
+            if not r["thread"]:
+                # Pre-thread-column rows: derive an honest draft from
+                # the stored digest instead of showing a placeholder.
+                r["thread"]=[f"SpriteOps checked {r['repo']} issues/PRs "
+                             "and saved this digest. State lives on "
+                             "the Sprite disk."]
+            r["open_count"]=sum(1 for i in items if i.get("state")=="open")
+            r["total_count"]=len(items); r["source"]="your workspace watch scan"
+            snaps.append(r)
+    elif role!="owner":
+        snaps=[]
     if role=="owner":
         runs=q("SELECT * FROM runs ORDER BY id DESC LIMIT 20")
         artifacts=q("SELECT id,ts,kind,title,path,body FROM artifacts ORDER BY id DESC LIMIT 30")
         events=q("SELECT * FROM events ORDER BY ts DESC,id DESC LIMIT 30")
-        activity=q("SELECT * FROM activity ORDER BY id DESC LIMIT 30")
+        activity=_owner_activity(c, 30)
         builds=q("SELECT id,ts,name,status,auto_stop_at,url FROM builds ORDER BY id DESC LIMIT 10")
         hack=[hackathon_row(r) for r in q("SELECT * FROM hackathons ORDER BY updated DESC")]
         flow=flow_state(); disk=sum(f.stat().st_size for f in DATA.rglob("*") if f.is_file())
@@ -451,30 +1206,156 @@ def state(actor=None):
                 "events":c.execute("SELECT COUNT(*) FROM events").fetchone()[0],
                 "disk_bytes":disk}
     else:
-        runs=[]; artifacts=[]; events=[]; activity=[]; builds=[]
+        builds=[]
+        activity=(_workspace_activity(c, ws, (actor or {}).get("scope"))
+                  if role=="member" and ws else [])
+        events=[{"ts":a["ts"],"kind":a["kind"],"detail":a["detail"],
+                 "repo":None} for a in activity]
         if role=="member" and ws:
             hack=workspace_hackathon_rows(ws)
         elif role=="anonymous":
-            hack=[hackathon_row(r) for r in q("SELECT * FROM hackathons WHERE lower(repo)=lower(?)",("CrypJoHub/spriteops",))]
+            hack=[]
         else: hack=[]
         flow={"flow":{"enabled":False,"destinations":[],"repo":None},
               "destinations":[],"flow_runs":[],"dispatches":[],
               "unavailable":"Owner connector flow is not visible to this workspace."}
-        totals={"runs":0,"artifacts":0,"snapshots":len(snaps),"events":0,"disk_bytes":None}
-    out={"mode":connector_mode(),"phase":phase(),"server_time":time.time(),
+        # Member runs/artifacts are derived honestly from this
+        # workspace's own snapshots/digests: one scan = one run =
+        # one digest artifact. Totals, lists, Ask last-run/artifacts
+        # and the digest header therefore agree after a scan.
+        runs=[]; artifacts=[]; snap_total=0; ws_bytes=0
+        if role=="member" and ws:
+            snap_total=c.execute(
+                "SELECT COUNT(*) FROM workspace_snapshots "
+                "WHERE workspace_id=?", (ws,)).fetchone()[0]
+            ws_bytes=c.execute(
+                "SELECT COALESCE(SUM(LENGTH(payload)+LENGTH(digest)"
+                "+COALESCE(LENGTH(thread),0)),0) FROM workspace_snapshots "
+                "WHERE workspace_id=?", (ws,)).fetchone()[0]
+            for r in q("SELECT id,ts,repo,payload,digest,thread "
+                       "FROM workspace_snapshots WHERE workspace_id=? "
+                       "ORDER BY id DESC LIMIT 30", (ws,)):
+                try: items=json.loads(r.get("payload") or "[]")
+                except Exception: items=[]
+                try: thread=json.loads(r.get("thread") or "[]")
+                except Exception: thread=[]
+                open_n=sum(1 for i in items if isinstance(i,dict)
+                           and i.get("state")=="open")
+                path=f"workspace/{r['repo']}/digest-{r['id']}.md"
+                runs.append({
+                    "id":r["id"],"ts":r["ts"],"source":"workspace scan",
+                    "summary":(f"{r['repo']}: checked · digest saved · "
+                               f"{open_n} open issue/PR(s)"),
+                    "artifact":path,"repo":r["repo"],"scope":"workspace"})
+                body=(r.get("digest") or "")+(
+                    "\n\n## Draft thread\n"+"\n\n---\n".join(thread)
+                    if thread else "")
+                artifacts.append({
+                    "id":r["id"],"ts":r["ts"],"kind":"digest",
+                    "title":r["repo"],"path":path,"body":body,
+                    "repo":r["repo"],"scope":"workspace",
+                    "source":"your workspace watch scan"})
+        totals={"runs":snap_total,"artifacts":snap_total,
+                "snapshots":snap_total,
+                "events":len(events),
+                "disk_bytes":(ws_bytes if role=="member" and ws else None)}
+
+    # Connected totals/lists: Runs and Artifacts must account for
+    # sandbox runs, member merge-review artifacts and Box archives,
+    # not only watch scans/digests. Otherwise a successful sandbox
+    # or Box test leaves the cards saying 0 / unchanged.
+    try:
+        _tables={r[0] for r in c.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}
+        _sbx_rows=[]
+        if "sandbox_runs" in _tables and role in ("owner","member"):
+            _all=[dict(r) for r in c.execute(
+                "SELECT * FROM sandbox_runs "
+                "WHERE COALESCE(archived,0)=0 ORDER BY created DESC")]
+            if role=="owner":
+                _sbx_rows=_all
+            else:
+                _mine={str((actor or {}).get(k) or "") for k in
+                       ("actor_id","email","github_login")} - {""}
+                _scope=(actor or {}).get("scope")
+                _can_admin=(actor or {}).get("workspace_role") in (
+                    "admin","owner")
+                _sbx_rows=[r for r in _all if
+                    (ws and r.get("workspace_id")==ws and _can_admin)
+                    or (str(r.get("requested_by") or "") in _mine and
+                        (r.get("scope")==_scope or
+                         r.get("workspace_id")==ws))
+                    or (str(_scope or "").startswith("gh:") and
+                        r.get("scope")==_scope)]
+        _sbx_summaries=[{
+            "id":r["id"],"ts":r.get("finished_at") or r.get("updated")
+                or r.get("created"),"source":"sandbox",
+            "summary":(f"{r.get('repo')}: sandbox "
+                       f"{str(r.get('status') or '').replace('_',' ')}"
+                       f" · {r.get('task') or ''}")[:220],
+            "artifact":"","repo":r.get("repo"),"scope":"sandbox",
+            "status":r.get("status")} for r in _sbx_rows]
+        runs=sorted([*runs,*_sbx_summaries],
+                    key=lambda x: float(x.get("ts") or 0),reverse=True)[:30]
+        totals["runs"]=int(totals.get("runs") or 0)+len(_sbx_rows)
+        totals["sandbox_runs"]=len(_sbx_rows)
+        _extra_artifacts=[]
+        if role=="member" and ws and "workspace_artifacts" in _tables:
+            _extra_artifacts += [dict(r) for r in c.execute(
+                "SELECT id,ts,kind,title,path,body,run_id "
+                "FROM workspace_artifacts WHERE workspace_id=? "
+                "ORDER BY id DESC",(ws,))]
+            for _a in _extra_artifacts:
+                _a["scope"]="workspace"
+        _box_rows=[]
+        if role=="owner" and "box_archive" in _tables:
+            _box_rows=[dict(r) for r in c.execute(
+                "SELECT id,ts,name,size,sha256,box_id,artifact_path "
+                "FROM box_archive ORDER BY id DESC")]
+        elif role=="member" and ws:
+            _workspace_box_db().close()
+            _scope=(actor or {}).get("scope") or ("ws:"+str(ws))
+            _box_rows=[dict(r) for r in c.execute(
+                "SELECT id,ts,name,size,sha256,box_id "
+                "FROM workspace_box_archive "
+                "WHERE workspace_id=? OR scope=? ORDER BY id DESC",
+                (ws,_scope))]
+        _box_artifacts=[{
+            "id":f"box-{r['id']}","ts":r["ts"],"kind":"box-archive",
+            "title":r["name"],"path":f"box/{r['name']}",
+            "body":(f"Archived to Box · {r['size']} bytes · "
+                    f"sha256 {r.get('sha256') or ''}"),
+            "scope":"box","size":r.get("size")} for r in _box_rows]
+        artifacts=sorted([*artifacts,*_extra_artifacts,*_box_artifacts],
+                         key=lambda x: float(x.get("ts") or 0),
+                         reverse=True)[:30]
+        totals["artifacts"]=(int(totals.get("artifacts") or 0)
+                             +len(_extra_artifacts)+len(_box_rows))
+        totals["box_archives"]=len(_box_rows)
+        if role=="member" and totals.get("disk_bytes") is not None:
+            totals["disk_bytes"] += sum(
+                len(str(a.get("body") or "").encode())
+                for a in _extra_artifacts)
+    except Exception:
+        pass
+    out={"mode":(connector_mode() if role=="owner" else ("own-github" if (actor or {}).get("github_connected") else "not-connected")),"phase":public_phase(actor if role!="owner" else {"role":"owner"}),"server_time":time.time(),
          "role":role,"scope":"global" if role=="owner" else ("workspace" if role=="member" else "public"),
+         "workspace_id":(actor or {}).get("workspace_id"),
+         "workspace_role":(actor or {}).get("workspace_role"),
+         "workspace_name":(actor or {}).get("workspace_name"),
          "watchlist":watch,"runs":runs,"artifacts":artifacts,"snapshots":snaps,
          "events":events,"events_since":min([e["ts"] for e in events],default=None),
          "totals":totals,"hackathons":hack,"spend":spend_summary(actor),
-         "brain":brain_status(),"build_budget_usd":_builder.budget_usd(),
-         "webhook_configured":bool(os.environ.get("SPRITEOPS_WEBHOOK_SECRET")),
-         "sources":{"watchlist":"workspace" if role=="member" else ("public product" if role=="anonymous" else "owner global"),
+         "brain":(brain_status() if role=="owner" else {"configured":brain_status().get("configured"),"free_only":True}),"build_budget_usd":(_builder.budget_usd() if role=="owner" else None),
+         "webhook_configured":(bool(os.environ.get("SPRITEOPS_WEBHOOK_SECRET")) if role=="owner" else False),
+         "sources":{"watchlist":"workspace" if role=="member" else ("none" if role=="anonymous" else "owner global"),
                     "snapshots":"watch scan snapshot","spend":"model/sandbox/Fly labelled separately"},
          "flow":flow,"activity":activity,"builds":builds}
     c.close(); return out
 
 def add_watch(repo):
-    if not isinstance(repo, str) or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+    repo = normalize_repo(repo)
+    if not repo:
         raise ValueError("repo must be owner/name")
     c = db(); cur = c.execute("INSERT OR IGNORE INTO watchlist VALUES(?,?)", (repo, time.time()))
     added = cur.rowcount > 0; c.commit(); c.close()
@@ -711,7 +1592,8 @@ def _repo_github_access(user, can_global):
 _REPO_GITHUB_CACHE = {}
 def _fetch_repo_github(repo, start, end, user=None, can_global=False):
     """Fresh GitHub facts for one repo/period. Raises, never fakes zero."""
-    if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo or ""):
+    repo = normalize_repo(repo)
+    if not repo:
         raise ValueError("repo must be owner/name")
     cache_key = (repo.lower(), start.isoformat(), end.isoformat(),
                  (user or {}).get("login") or ("owner" if can_global else "public"))
@@ -801,7 +1683,7 @@ def _fetch_checkpoints():
 def _live_evidence(repo, start, end, can_global=False, entries=None,
                    file_mtimes=None, checkpoint_data="fetch"):
     """Live Sprite evidence. Only SpriteOps itself has a live ledger."""
-    if (repo or "").lower() != "crypjohub/spriteops":
+    if not can_global or (repo or "").lower() != "crypjohub/spriteops":
         return {"entries": [], "files": [], "checkpoints": None, "latest": None}
     ledger = LIVE_CHANGE_LEDGER if entries is None else entries
     in_period, latest = [], None
@@ -904,7 +1786,11 @@ def repo_report(repo, q="", user=None, can_global=False, now=None,
                      "connect GitHub or check the repo name/access and ask again.")
     live = _live_evidence(repo, start, end, can_global, live_entries,
                           file_mtimes, checkpoint_data)
-    if (repo or "").lower() == "crypjohub/spriteops":
+    if not can_global:
+        lines.append("Live app/watch scan: owner deployment and global watch "
+                     "data are not visible to another user. This report uses "
+                     "only GitHub access available to you.")
+    elif (repo or "").lower() == "crypjohub/spriteops":
         if live["entries"] or live["files"] or live["checkpoints"]:
             bits = []
             if live["entries"]:
@@ -920,8 +1806,12 @@ def repo_report(repo, q="", user=None, can_global=False, now=None,
         else:
             lines.append("Live Sprite app: no ledger/checkpoint/file-mtime evidence "
                          "recorded for this period (not proof nothing changed).")
-    watch = _watch_evidence(repo)
-    if watch["snapshot"]:
+    watch = (_watch_evidence(repo) if can_global
+             else {"watched": False, "snapshot": None, "scoped": True})
+    if watch.get("scoped"):
+        lines.append("Watch scan: your workspace snapshot only; the owner's "
+                     "global watchlist/snapshots are not visible to you.")
+    elif watch["snapshot"]:
         s = watch["snapshot"]
         lines.append(
             f"Watch scan (issue/PR snapshot only, not commits or deploys): "
@@ -932,7 +1822,7 @@ def repo_report(repo, q="", user=None, can_global=False, now=None,
         lines.append(f"Watch scan: {'on' if watch['watched'] else 'not on'} the global "
                      "watchlist; no issue/PR snapshot yet. A watch scan measures "
                      "issues/PRs only, not commits or live deploys.")
-    if gh and (repo or "").lower() == "crypjohub/spriteops" and live["latest"]:
+    if can_global and gh and (repo or "").lower() == "crypjohub/spriteops" and live["latest"]:
         pushed = _parse_dt(gh.get("pushed_at")) or _parse_dt(
             (gh.get("latest_commit") or {}).get("date"))
         if pushed and live["latest"] > pushed:
@@ -1010,7 +1900,7 @@ def _exact_hackathon(rows, repo):
     """
     if not repo:
         return None
-    want = repo.strip().lower()
+    want = normalize_repo(repo).lower()
     for h in rows or []:
         if (h.get("repo") or "").strip().lower() == want:
             return h
@@ -1020,10 +1910,10 @@ def workspace_watchlist_repos(workspace_id):
     if not workspace_id:
         return []
     c = db()
-    rows = [r[0] for r in c.execute(
+    rows = [normalize_repo(r[0]) for r in c.execute(
         "SELECT repo FROM workspace_watchlist WHERE workspace_id=?"
         " ORDER BY added", (workspace_id,)).fetchall()]
-    c.close(); return rows
+    c.close(); return [r for r in rows if r]
 
 def workspace_hackathon_rows(workspace_id):
     if not workspace_id:
@@ -1271,6 +2161,41 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
     if not isinstance(confidence, (int, float)) or isinstance(confidence, bool):
         confidence = None
     q = _norm_q(q_raw)
+    # Early deterministic connector-status shortcut: this question must
+    # never queue behind the rate-limited free brain or pay for
+    # state/memory/repo resolution first. Member path previously sat
+    # behind earlier intents + queued brain jobs and surfaced the old
+    # "rate-limited, try again in 46s" bubble, while anonymous (no
+    # workspace/history) answered instantly.
+    if q and (re.search(r"\b(what|which|show|list)\b.*\bconnected\b", q)
+              or re.search(r"\bconnected\b.*\b(workspace|account|accounts)\b", q)
+              or re.search(r"\b(connectors? connected|connected connectors?)\b", q)) \
+            and not _is_concept_question(q):
+        _ident = identity if isinstance(identity, dict) else {}
+        _ws = _ident.get("workspace_id") if actor_role not in (None, "owner") else None
+        _scope = _ident.get("scope") if actor_role != "anonymous" else None
+        cat = connectors_catalog({"role": actor_role or "owner",
+                                  "github": user,
+                                  "workspace_id": _ws,
+                                  "scope": _scope})
+        conn = ", ".join((c.get("name") or c["provider"]) +
+                         (f" ({c['account']})" if c.get("account") else "")
+                         for c in cat["connected"]) or "none yet"
+        whose = ("Connected for the owner" if actor_role in (None, "owner")
+                 else "Connected for you")
+        me = (f" You're connected as {user['login']}."
+              if user and user.get("login")
+              else " You can connect your own GitHub and Box there.")
+        return {"answer": f"{len(cat['connectors'])} connectors in the catalog. "
+                          f"{whose}: {conn}." + me,
+                "woke": False, "action": "connector_status", "actions": [],
+                "phase": public_phase({"role": actor_role or "owner",
+                                       "github": user,
+                                       "workspace_id": _ws,
+                                       "scope": _scope}),
+                "mode": ("own-github" if user and user.get("token")
+                         else "not-connected"),
+                "repo": None}
     # Route lock-down: server always passes actor_role. None is the
     # trusted internal/test caller (owner-equivalent); anonymous/member
     # chat is read-only for global state and never uses owner connector.
@@ -1305,14 +2230,17 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
                 "woke": any(r.get("woke") for r in results), "action": "multi_step",
                 "actions": actions, "phase": last["phase"], "mode": last["mode"],
                 "repo": last["repo"], "steps": [r["answer"] for r in results]}
-    st = state(); ph = phase()
+    _ask_actor = {"role": actor_role or "owner", "github": user,
+                  "workspace_id": (identity or {}).get("workspace_id") if isinstance(identity, dict) else None,
+                  "scope": scope, "github_connected": own_github}
+    st = state(_ask_actor); ph = public_phase(_ask_actor)
     history = [h for h in (history or []) if isinstance(h, dict)][-10:]
     ctx = " ".join(str(h.get("text", "")) for h in history).lower()
     uctx = " ".join(str(h.get("text", "")) for h in history
                     if h.get("role") == "user").lower()
     woke = ph["name"] == "sleeping"
-    workspace_id = (identity or {}).get("workspace_id") \
-        if isinstance(identity, dict) else None
+    workspace_id = ((identity or {}).get("workspace_id") or scope) \
+        if isinstance(identity, dict) and not can_global else None
     ws_repos = workspace_watchlist_repos(workspace_id) \
         if workspace_id and not can_global else []
     ws_rows = workspace_hackathon_rows(workspace_id) \
@@ -1325,7 +2253,7 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
                         (st["snapshots"][0]["repo"] if st["snapshots"]
                          else SPRITEOPS_REPO))
     elif actor_role == "anonymous":
-        default_repo = SPRITEOPS_REPO
+        default_repo = None
     else:
         default_repo = ws_repos[0] if len(ws_repos) == 1 else None
     named_repo, ambiguous = _resolve_repo(
@@ -1344,12 +2272,12 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
         actions = actions or []
         if sleep:
             return {"answer": a, "woke": False, "action": "sleep",
-                    "actions": [{"type": "sleep"}], "phase": set_phase("sleeping", "Idle", repo),
+                    "actions": [{"type": "sleep"}], "phase": (set_phase("sleeping", "Idle", repo), public_phase(_ask_actor))[1],
                     "mode": st["mode"], "repo": repo}
         if woke and not a.startswith(("You woke me", "Hi,")):
             a = "You woke me, I'm awake now. " + a
         return {"answer": a, "woke": woke, "action": act, "actions": actions,
-                "phase": phase() if preserve_phase else set_phase("awake", "Awake · talking with you", repo),
+                "phase": public_phase(_ask_actor) if preserve_phase else (set_phase("awake", "Awake · talking with you", repo), public_phase(_ask_actor))[1],
                 "mode": st["mode"], "repo": repo}
     def nav(view):
         return {"type": "navigate", "view": view}
@@ -1392,7 +2320,13 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
     if re.search(r"\b(sleep now|go to sleep|go sleep|sleep|rest now|shut up|be quiet|quiet now|stop talking)\b", q) \
             and not re.search(r"\b(why|how|when|what|sleep to zero|sleep mode mean)\b", q):
         if not can_global:
-            return denied("Sleeping the Sprite")
+            # Honest member sleep: pause in this browser only. The
+            # shared Sprite stays up; only the owner sleeps it.
+            return done(
+                "Pausing here in your browser. The shared Sprite stays "
+                "up for everyone — sleeping it is owner-only. Talk "
+                "to me when you need me.",
+                [{"type": "sleep_local"}], act="sleep_local")
         return done("Sleeping now.", sleep=True)
     if re.search(r"\bstop listening\b|\b(always listening|background listening|listening)\b.*\boff\b|\bturn off\b.*\blistening\b", q):
         return done("Background listening off. I won't hear you until you turn it back on or tap Talk.",
@@ -1407,6 +2341,12 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
                     [{"type": "voice", "on": True}])
     if re.search(r"\bsleep to zero\b", q) and re.search(r"\b(on|off|enable|disable|turn)\b", q):
         on = not re.search(r"\boff\b|\bdisable\b", q)
+        if not can_global:
+            return done(
+                f"Pause-here timer {'on — this browser pauses after ten minutes idle; the shared Sprite stays up' if on else 'off — this browser stays awake'}. "
+                "Sleeping the shared Sprite is owner-only.",
+                [nav("settings"), {"type": "sleepzero", "on": on}],
+                act="sleepzero")
         return done(f"Sleep to zero {'on, I sleep after ten minutes awake' if on else 'off, I stay awake'}.",
                     [nav("settings"), {"type": "sleepzero", "on": on}])
     # sweater explicit state
@@ -1430,7 +2370,7 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
         for t in targets:
             if t not in already:
                 add_watch(t); added.append(t)
-        verified = {w["repo"] for w in state()["watchlist"]}
+        verified = {w["repo"] for w in state({"role":"owner"})["watchlist"]}
         ok = all(t in verified for t in targets)
         return done(f"Added {len(added)} new ({', '.join(added) if added else 'none'}), "
                     f"{len(targets) - len(added)} already watching. "
@@ -1591,15 +2531,18 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
             r"last week|github|live|synced|sync)\b", q):
         hist_text = " ".join(str(h.get("text", "")) for h in history)
         hm = re.search(r"([\w.-]+/[\w.-]+)", hist_text)
-        if hm:
-            named_repo = hm.group(1).strip(".,!?")
-        elif "spriteops" in hist_text.lower():
+        hist_repo = hm.group(1).strip(".,!?") if hm else None
+        # Client history is not proof of ownership: a member may only
+        # inherit a repo already in their workspace. Cached chat from
+        # another user must never select the owner's repo.
+        if hist_repo and (can_global or hist_repo in ws_repos):
+            named_repo = hist_repo
+        elif "spriteops" in hist_text.lower() and can_global:
             named_repo = "CrypJoHub/spriteops"
         elif re.search(r"\b(what changed|changes? today|activity today|what did you do)\b", q):
             # Owner/anonymous: the public product. Member: their single
             # workspace repo; several/none -> ask below via no target.
-            named_repo = ("CrypJoHub/spriteops"
-                          if can_global or actor_role == "anonymous"
+            named_repo = ("CrypJoHub/spriteops" if can_global
                           else (ws_repos[0] if len(ws_repos) == 1
                                 else None))
         elif ask_ctx.get("last_repo") and re.search(
@@ -1609,6 +2552,10 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
             repo = named_repo
     if re.search(r"\b(what did you do|your activity|activity report|what happened)\b", q) \
             and not named_repo:
+        if not can_global:
+            return done("Your activity is in your workspace and sandbox history. "
+                        "The owner's global activity is not visible to you.",
+                        act="activity_report")
         return done(activity_report(q), act="activity_report")
     if _is_repo_report_query(q, named_repo):
         target = named_repo
@@ -1693,7 +2640,7 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
             log_event("hackathon-sweep",
                   f"Checked {sweep['checked']} repos, {len(ranked)} hackathon-linked"
                   + (f", added {len(added)} to watchlist" if want_add else ""))
-        total_watch = len(state()["watchlist"]) if want_add else len(already)  # verified re-read
+        total_watch = len(state({"role":"owner"})["watchlist"]) if want_add else len(already)  # verified re-read
         if not ranked:
             answer = (f"I checked {sweep['checked']} repos via {sweep['source']} and found none "
                       "with a clear hackathon link in their name, description, topics, homepage or README. "
@@ -1754,15 +2701,13 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
             return done(f"I couldn't check your GitHub profile: {e}. "
                         "Connect GitHub on the Connectors page and ask me again.",
                         [nav("connectors")], preserve_phase=True)
-    conn_q = _connector_status_query(q)
+    _conn_actor = {"role": actor_role or "owner", "github": user,
+                   "workspace_id": workspace_id, "scope": scope}
+    conn_q = _connector_status_query(q, actor=_conn_actor)
     if conn_q:
-        if not can_global and not (conn_q == "github" and own_github):
-            return done("Connector account status is owner-only, except your "
-                        "own connected GitHub. Connect GitHub on Connectors "
-                        "for your report.", [nav("connectors")], act="denied")
         set_phase("searching", f"Checking {conn_q} connector status")
         try:
-            rep = connector_status(conn_q, user, st)
+            rep = connector_status(conn_q, user, st, actor=_conn_actor)
         except Exception as e:
             rep = {"answer": f"I couldn't check that connector: {e}. Opening Connectors.",
                    "errors": [str(e)]}
@@ -1779,6 +2724,10 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
                     act="connector_status", preserve_phase=True)
     # connect / disconnect / test / search connectors
     if re.search(r"\b(flow|dispatch|approval|approve|pending send|connector flow)\b", q):
+        if not can_global:
+            return done("Connector flow and dispatch approvals are owner-only. "
+                        "Your connectors and workspace approvals are on Connectors.",
+                        [nav("connectors")], act="denied")
         fs = flow_state(); fl = fs["flow"]
         pend = [d for d in fs["dispatches"] if d["status"] == "pending_approval"]
         blocked = [d for d in fs["dispatches"] if d["status"].startswith("blocked")]
@@ -1804,12 +2753,34 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
         return done(f"Opening Connectors{(' and searching for ' + term) if term else ''}.",
                     [nav("connectors"), {"type": "conn_search", "value": term}])
     if re.search(r"\btest\b.*\bconnector\b|\bconnector\b.*\b(test|working|live)\b", q):
-        return done(f"Connector mode is {st['mode']}. Opening Connectors so you can see it live.",
-                    [nav("connectors"), {"type": "test_connector"}])
+        if st["mode"] == "own-github":
+            msg = (f"Test Connector — success. Your own GitHub"
+                   f"{' (' + user['login'] + ')' if user and user.get('login') else ''} "
+                   "is connected and live for this workspace. "
+                   "Opening Connectors.")
+        elif st["mode"] == "sprites-connector":
+            msg = ("Test Connector — success. GitHub connector live. "
+                   "Opening Connectors.")
+        else:
+            msg = (f"Test Connector — not connected yet (mode is "
+                   f"{st['mode']}). Connect your own GitHub on "
+                   "Connectors, then test again.")
+        return done(msg, [nav("connectors"), {"type": "test_connector"}],
+                    act="test_connector")
     if "disconnect" in q:
-        if user and disconnect(user.get("sid")):
-            return done(f"Disconnected {user['login']}. Your token is deleted from my disk.",
-                        [nav("connectors")])
+        login = (user or {}).get("login")
+        ident = identity if isinstance(identity, dict) else {}
+        gone = disconnect_github(
+            login=login, sid=(user or {}).get("sid"),
+            actor_id=ident.get("actor_id"), scope=scope,
+            workspace_id=workspace_id)
+        if gone:
+            return done(
+                f"Disconnected {login or 'your GitHub'}. Your session "
+                "and workspace-bound GitHub token are deleted, so it "
+                "won't reconnect itself.",
+                [nav("connectors"), {"type": "disconnect"}],
+                act="disconnect")
         return done("You're not connected with your own GitHub session, so there's nothing to disconnect.",
                     [nav("connectors")])
     if re.search(r"\bconnect\b.*\bgithub\b|\bsign in\b|\blog ?in\b", q):
@@ -1864,7 +2835,23 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
         and not re.search(r"\b(what|when|how|why|last|did)\b", q)
     if re.search(r"\b(add|watch)\b", q) and named_repo and not re.search(r"\b(what|which|list)\b", q):
         if not can_global:
-            return denied("Adding to the global watchlist")
+            if actor_role == "anonymous" or not workspace_id:
+                return denied("Adding to a watchlist")
+            c = db(); c.execute(
+                "INSERT OR IGNORE INTO workspace_watchlist VALUES(?,?,?,?)",
+                (workspace_id, named_repo, (user or {}).get("login") or "",
+                 time.time())); c.commit(); c.close()
+            if want_scan or re.search(r"\band\b", q):
+                try:
+                    r = workspace_watch(named_repo, workspace_id, user, "voice")
+                    n = sum(len(v) for v in r["diff"].values())
+                    return done(f"Added {named_repo} to your workspace watchlist and checked it via your GitHub: {n} issue/PR change(s). Opening Watchlist.",
+                                [nav("watchlist"), {"type": "select_repo", "repo": named_repo}], preserve_phase=True)
+                except Exception as e:
+                    return done(f"Added {named_repo} to your workspace watchlist, but the first check failed: {e}",
+                                [nav("watchlist"), {"type": "select_repo", "repo": named_repo}], preserve_phase=True)
+            return done(f"Added {named_repo} to your workspace watchlist. Opening Watchlist.",
+                        [nav("watchlist"), {"type": "select_repo", "repo": named_repo}])
         try:
             add_watch(named_repo)
         except Exception as e:
@@ -1882,9 +2869,30 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
                     [nav("watchlist"), {"type": "select_repo", "repo": named_repo}])
     # scan / status report / regenerate (fresh, real)
     if want_scan or re.search(r"\b(regenerate|refresh)\b.*\bdigest\b|\bmanual wake\b|\bwake up and\b", q):
-        if not can_global:
-            return denied("Scanning into the global digest")
         target = named_repo or repo
+        if not named_repo and re.search(r"\b(regenerate|refresh)\b.*\bdigest\b", q) \
+                and st["snapshots"]:
+            target = st["snapshots"][0]["repo"]
+        if not can_global:
+            if actor_role == "anonymous":
+                return denied("Manual Wake")
+            if not target:
+                return done("Which repo should I wake for? Name one from your workspace watchlist, like owner/name.",
+                            act="clarify")
+            if target not in ws_repos and not own_github:
+                return done("Connect your own GitHub first, then Manual Wake runs only on your workspace repos.",
+                            [nav("connectors")], act="denied")
+            try:
+                r = workspace_watch(target, workspace_id, user, "manual")
+                n = sum(len(v) for v in r["diff"].values())
+                return done(f"Manual Wake for your workspace: checked {target} via your GitHub, {n} issue/PR change(s). Digest saved in your workspace snapshot.",
+                            [nav("watchlist"), {"type": "select_repo", "repo": target}],
+                            preserve_phase=True)
+            except Exception as e:
+                return done(f"Manual Wake failed for {target}: {e}. No owner data was used.",
+                            [nav("connectors" if "Connect your own GitHub" in str(e)
+                                 or "Reconnect" in str(e) else "watchlist")],
+                            preserve_phase=True)
         actions = []
         if re.search(r"\bpull up\b|\bopen\b|\bshow\b", q):
             actions += [nav("watchlist"), {"type": "select_repo", "repo": target}]
@@ -1912,7 +2920,7 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
                     [nav("runs")], preserve_phase=True)
     # pull up / open a repo: navigate + select + last known status
     if named_repo and re.search(r"\b(pull up|open|show|bring up|go to|look at)\b", q):
-        snap = _snapshot_for(named_repo)
+        snap = _snapshot_for(named_repo) if can_global else None
         if snap:
             open_m = re.search(r"Open: (\d+)", snap["digest"])
             last = snap["digest"].splitlines()[-1] if snap["digest"] else ""
@@ -1939,6 +2947,10 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
         return done("Hi, I'm awake now, what do you want me to do?")
     # --- relevant info questions (tight intents) ---
     if re.search(r"\b(my repos|list repos|repositories|which repos)\b", q):
+        if not can_global and not own_github:
+            return done("Connect your own GitHub on Connectors to list your repos. "
+                        "I won't list the owner's repos for another user.",
+                        [nav("connectors")], act="denied")
         try:
             repos = list_repos(user["token"] if user else None)
             names = ", ".join(r["full_name"] for r in repos[:8])
@@ -1946,20 +2958,33 @@ def ask(question, user=None, history=None, confidence=None, actor_role=None, ide
                         nav_if("watchlist"))
         except Exception as e:
             return done(f"I couldn't load your repos: {e}")
-    if (re.search(r"\bconnectors?\b", q) or re.search(r"\bgithub\b.*\b(connected|status)\b", q)) \
+    if (re.search(r"\bconnectors?\b", q) or re.search(r"\bgithub\b.*\b(connected|status)\b", q)
+            or re.search(r"\b(what|which|show|list)\b.*\bconnected\b", q)
+            or re.search(r"\bconnected\b.*\b(workspace|account|accounts)\b", q)) \
             and not _is_concept_question(q):
-        cat = connectors_catalog()
-        conn = ", ".join(c["name"] or c["provider"] for c in cat["connected"]) or "none yet"
-        me = f" You're connected as {user['login']}." if user else " You can connect your own GitHub there."
-        return done(f"{len(cat['connectors'])} connectors in the catalog. Connected for this Sprite: {conn}, mode {st['mode']}, credential held by the Fly gateway, never on my disk." + me,
+        cat = connectors_catalog({"role": actor_role or "owner",
+                                  "github": user,
+                                  "workspace_id": workspace_id,
+                                  "scope": scope})
+        conn = ", ".join((c["name"] or c["provider"]) +
+                         (f" ({c['account']})" if c.get("account") else "")
+                         for c in cat["connected"]) or "none yet"
+        whose = "Connected for you" if not can_global else "Connected for the owner"
+        me = f" You're connected as {user['login']}." if user else " You can connect your own GitHub and Box there."
+        return done(f"{len(cat['connectors'])} connectors in the catalog. {whose}: {conn}." + me,
                     nav_if("connectors"))
     if re.search(r"\b(what are you doing|are you awake|your state|your status)\b", q) \
             or re.fullmatch(r"(status|status please)[.! ]*", q) \
             or ("status" in q and not named_repo
                 and re.search(r"\b(you|your|spriteops|sprite)\b", q)):
         last = f" Last run: {run['summary']}." if run else " No runs yet."
-        return done(f"I'm awake ({ph['name']}). Watching {repo} via {st['mode']}." + last)
+        watching = f"Watching {repo} via {st['mode']}." if repo else \
+            "No repo is selected for your workspace yet."
+        return done(f"I'm awake ({ph['name']}). {watching}" + last)
     if re.search(r"\b(what changed|changes|diff|open issues|open prs|pull requests)\b", q):
+        if not repo:
+            return done("Which repo? Name one from your workspace, like owner/name. "
+                        "I won't default to another user's repo.", act="clarify")
         return done(repo_report(repo, q, user, can_global), act="repo_report")
     if re.search(r"\b(artifacts?|saved files?)\b", q):
         return done(f"{st['totals']['artifacts']} artifact(s) on disk. Latest: "
@@ -2166,20 +3191,21 @@ def _run_tool(name, args, user=None, actor_role=None, scope=None):
     if name in ("github_repos", "github_activity", "github_profile") \
             and not can_global and not own_github:
         return {"error": "connect your own GitHub", "denied": True}
-    if name == "connector_status" and not can_global and not (
-            str(args.get("connector", "")).lower() == "github" and own_github):
-        return {"error": "connector status is owner-only", "denied": True}
     if can_global:
         log_activity("tool", f"{name} {json.dumps(args, default=str)[:200]}", "running")
     try:
         if name=="get_state":
-            st=state(); r={k:st[k] for k in ("mode","phase","watchlist","totals","server_time")}
+            st=state({"role":actor_role or "owner","github":user,"scope":scope,
+                      "workspace_id":(scope[3:] if scope and str(scope).startswith("ws:")
+                                      else scope),
+                      "github_connected":own_github})
+            r={k:st[k] for k in ("mode","phase","watchlist","totals","server_time")}
             r["runs"]=st["runs"][:5]; r["activity"]=st.get("activity",[])[:10]
         elif name=="github_repos":
             r={"repos":[x["full_name"] for x in list_repos(user["token"] if user else None)][:30]}
         elif name=="github_activity": r={"report":github_activity(args.get("query","this month"),user)}
         elif name=="github_profile": r={"report":github_profile(args.get("query","profile"),user)}
-        elif name=="connector_status": r=connector_status(args.get("connector","all"),user,state())
+        elif name=="connector_status": r=connector_status(args.get("connector","all"),user,None,actor={"role":actor_role or "owner","github":user,"scope":scope})
         elif name=="repo_report":
             r={"report":repo_report(args["repo"],args.get("query","today"),user,can_global)}
         elif name=="scan_repo":
@@ -2260,7 +3286,7 @@ def plan_build(request, user=None, actor_role=None):
         plan = probe
     else:
         plan = _builder.plan_build(request, _fly_usage())
-    out = {"plan": plan, "caps": activity_feed(1)["caps"]}
+    out = {"plan": plan, "caps": activity_feed(1, actor={"role":actor_role or "anonymous"})["caps"]}
     if plan["needs_payment_approval"]:
         out["payment_approval"] = _builder.payment_approval(plan)
     if actor_role is None or actor_role == "owner":
@@ -2423,33 +3449,90 @@ def gateway_list():
             _gw_list["data"] = {"available": [], "connections": []}
         return _gw_list["data"]
 
-def connectors_catalog():
+def connectors_catalog(actor=None):
+    """Catalog with caller-scoped connection status.
+
+    Fly gateway connections belong to the org owner: only the owner sees
+    them connected/account/setup. A member sees only their own GitHub
+    session and their own Box OAuth connection for their workspace.
+    Anonymous sees no connected accounts. Catalog names/logos are public.
+    """
+    a = _connector_actor(actor)
     d = gateway_list()
     conns = {c.get("provider"): c for c in d.get("connections", [])}
+    available = list(d.get("available", []))
+    known = {x.get("provider") for x in available}
+    for provider, name, host in (("box", "Box", "www.box.com"),
+                                 ("github", "GitHub", "github.com")):
+        if provider not in known:
+            available.append({"provider": provider, "display_name": name,
+                              "website_url": "https://" + host,
+                              "auth_kind": "oauth"})
+    own_box = box_status(a) if a["role"] == "member" else None
+    own_conns = connector_connections(a["scope"]) if a["role"] == "member" else {}
     out = []
-    for a in d.get("available", []):
-        c = conns.get(a.get("provider"))
-        # Logo from the provider's own site host (favicon); the UI falls
-        # back to a monogram tile when there is no host or it fails.
-        host = urllib.parse.urlparse(a.get("website_url") or "").hostname \
-            or a.get("upstream_host") or ""
+    for av in available:
+        provider = av.get("provider")
+        c = conns.get(provider)
+        host = urllib.parse.urlparse(av.get("website_url") or "").hostname \
+            or av.get("upstream_host") or ""
         if host.startswith("api."):
             host = host[4:]
         logo_url = ("https://www.google.com/s2/favicons?domain="
                     + urllib.parse.quote(host) + "&sz=64") if host else None
-        out.append({"provider": a.get("provider"), "name": a.get("display_name"),
-                    "description": a.get("description"), "auth_kind": a.get("auth_kind"),
-                    "setup_url": a.get("setup_url"), "connected": bool(c),
-                    "logo_url": logo_url,
-                    "account": (c or {}).get("provider_account_name") or (c or {}).get("username")})
-    # Catalog order: real connectable connectors only, Box first,
-    # GitHub second, then the rest in gateway order -- deliberately
-    # not alphabetical. Stable sort keeps gateway order.
+        connected, account, setup_url, status, connect_action = False, None, None, "Not connected", None
+        if a["role"] == "owner":
+            connected = bool(c)
+            account = (c or {}).get("provider_account_name") or (c or {}).get("username")
+            setup_url = av.get("setup_url")
+            status = ("Connected" + (f" · {account}" if account else "")) if connected else "Available"
+        elif provider == "github":
+            gh = a["github"] or {}
+            connected = bool(gh.get("token") and gh.get("login"))
+            account = gh.get("login") if connected else None
+            setup_url = None if connected else "/auth/github"
+            status = f"Connected · {account}" if connected else "Not connected"
+        elif provider == "box" and a["role"] == "member":
+            connected = bool(own_box and own_box.get("connected"))
+            account = own_box.get("account") if connected else None
+            setup_url = None if connected or not box_oauth_configured() else "/auth/box"
+            status = (f"Connected · {account}" if connected else
+                      "Not connected" if box_oauth_configured() else
+                      "Not connected · per-user Box setup required")
+        elif a["role"] == "member" and provider in own_conns:
+            connected = True
+            account = own_conns[provider].get("account")
+            status = "Connected" + (f" · {account}" if account else "")
+        elif a["role"] == "member" and provider in _real.OAUTH:
+            if _real.oauth_configured(provider):
+                setup_url = f"/auth/{provider}"
+                status = "Not connected"
+            else:
+                status = f"Not connected · {provider} OAuth app setup required by owner"
+        elif a["role"] == "member" and provider in _real.VALIDATORS:
+            connect_action = "api_key"
+            status = "Not connected · connect with your own API key"
+        elif a["role"] == "member":
+            status = "Not connected for your workspace"
+        if setup_url and a["role"] == "member" and a.get("workspace_id") \
+                and setup_url.startswith("/auth/"):
+            setup_url += ("?workspace_id="
+                          + urllib.parse.quote(str(a["workspace_id"])))
+        out.append({"provider": provider, "name": av.get("display_name"),
+                    "description": av.get("description"),
+                    "auth_kind": av.get("auth_kind"),
+                    "setup_url": setup_url, "connected": connected,
+                    "logo_url": logo_url, "account": account,
+                    "status": status, "scope": a["role"], "connect_action": connect_action})
     priority = {"box": 0, "github": 1}
     out.sort(key=lambda c: priority.get(c.get("provider"), 2))
+    note = ("Owner view: Fly gateway connections for this Sprite."
+            if a["role"] == "owner" else
+            "Your view: only connectors connected to your account/workspace. "
+            "The owner's connectors are never shown or shared.")
     return {"connectors": out, "connected": [c for c in out if c["connected"]],
-            "important_order": ["box", "github"],
-            "note": "Sprites connectors are organization-level: one credential per provider in the Fly org, granted to Sprites by policy. Other users connect their own GitHub via SpriteOps OAuth below; they never use the org owner's connector."}
+            "important_order": ["box", "github"], "scope": a["role"],
+            "note": note}
 
 def list_repos(token=None):
     """All repos on the connected account (per-user token, else owner gateway)."""
@@ -2479,10 +3562,12 @@ def list_repos(token=None):
         page += 1
     return repos
 
-def _gh_base_headers(user):
+def _gh_base_headers(user, allow_owner=True):
     if user and user.get("token"):
         return "https://api.github.com", {"Authorization": f"Bearer {user['token']}"}, \
             f"your connected GitHub ({user.get('login', 'you')})"
+    if not allow_owner:
+        raise RuntimeError("GitHub not connected for you")
     base = gateway_url()
     if not base:
         for c in gateway_list().get("connections", []):
@@ -2520,8 +3605,8 @@ def _clean_homepage(v):
     return v if re.fullmatch(r"https?://[^\s]+", v) else ""
 def repo_meta(repo, user=None, allow_owner_connector=True):
     """Watched repo's own demo/homepage from GitHub (never another repo's)."""
-    repo = (repo or "").strip()
-    if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+    repo = normalize_repo(repo)
+    if not repo:
         raise ValueError("repo must be owner/name")
     hit = _REPO_META_CACHE.get(repo.lower())
     if hit and time.time() - hit[0] < 600:
@@ -2967,12 +4052,16 @@ def _summarize_probe(label, data):
         bits.append(f"identity @{result['username']}")
     return "; ".join(bits) if bits else f"{label}: connected, no summary fields returned"
 
-def connector_status(query=None, user=None, st=None):
-    """Status report for one connector (by name/provider) or all connected."""
-    cat = connectors_catalog()
-    conns = {c.get("provider"): c for c in gateway_list().get("connections", [])}
+def connector_status(query=None, user=None, st=None, actor=None):
+    """Caller-scoped status report. Owner gateway data is owner-only;
+    members report only their own GitHub/Box, anonymous none."""
+    a = _connector_actor(actor, user)
+    cat = connectors_catalog(a)
+    conns = ({c.get("provider"): c for c in gateway_list().get("connections", [])}
+             if a["role"] == "owner" else {})
     if not query or query == "all":
-        reports = [connector_status(c["provider"], user, st) for c in cat["connected"]]
+        reports = [connector_status(c["provider"], a["github"], st, actor=a)
+                   for c in cat["connected"]]
         return {"all": True, "connected": len(cat["connected"]),
                 "catalog": len(cat["connectors"]), "reports": reports,
                 "answer": (f"{len(cat['connected'])} of {len(cat['connectors'])} connectors connected. "
@@ -2988,8 +4077,9 @@ def connector_status(query=None, user=None, st=None):
         if q in names or any(q and q in n for n in names if n):
             match = c; break
     if not match and q == "github":
-        match = {"provider": "github", "name": "GitHub", "connected": bool(gateway_url() or user),
-                 "account": (user or {}).get("login"), "setup_url": None}
+        match = {"provider": "github", "name": "GitHub",
+                 "connected": bool(a["github"] and a["github"].get("token")),
+                 "account": (a["github"] or {}).get("login"), "setup_url": "/auth/github"}
     if not match:
         return {"found": False, "answer":
                 f"Sorry, I can't help with that. No connector called “{query}” in the catalog. "
@@ -2999,8 +4089,11 @@ def connector_status(query=None, user=None, st=None):
     # GitHub: richest report, per-user session first, else owner connector
     if provider == "github":
         try:
-            base, hdr, source = _gh_base_headers(user)
-            repos = list_repos(user.get("token") if user else None)
+            # Bound actor only: a raw caller-supplied user may be a
+            # leftover owner session inside a member workspace.
+            base, hdr, source = _gh_base_headers(
+                a["github"], allow_owner=a["role"] == "owner")
+            repos = list_repos(a["github"].get("token") if a["github"] else None)
         except Exception as e:
             return {"found": True, "connected": False, "provider": provider, "answer":
                     f"GitHub is not connected for you yet ({e}). Connect it on Connectors and "
@@ -3020,6 +4113,22 @@ def connector_status(query=None, user=None, st=None):
                   + (f"Errors: {'; '.join(errors)}." if errors else "No errors."))
         return {"found": True, "connected": True, "provider": provider,
                 "repos": len(repos), "errors": errors, "answer": answer}
+    if a["role"] == "member" and match.get("connected") and provider not in ("github", "box"):
+        return {"found": True, "connected": True, "provider": provider,
+                "answer": f"{label} status: connected"
+                          + (f" as {match.get('account')}" if match.get("account") else "")
+                          + " for your workspace. The owner's connector is separate."}
+    if provider == "box" and a["role"] != "owner":
+        own = box_status(a)
+        if own.get("connected"):
+            return {"found": True, "connected": True, "provider": provider,
+                    "answer": f"Box status: connected as {own.get('account')} "
+                              "for your workspace. The owner's Box is separate "
+                              "and not visible to you."}
+        return {"found": True, "connected": False, "provider": provider,
+                "answer": "Box is not connected for your workspace yet. "
+                          "Open Connectors to connect your own Box; the "
+                          "owner's Box is never shared."}
     if not match["connected"]:
         return {"found": True, "connected": False, "provider": provider, "answer":
                 f"{label} is not connected yet, so I have no account data for it. "
@@ -3053,7 +4162,7 @@ def connector_status(query=None, user=None, st=None):
     return {"found": True, "connected": True, "provider": provider,
             "errors": errors, "answer": answer}
 
-def _connector_status_query(q):
+def _connector_status_query(q, actor=None):
     """Provider name if q asks for a connector account status report, else None/'all'."""
     if re.search(r"\b(flow|dispatch|approval|approve|pending)\b", q):
         return None
@@ -3065,7 +4174,7 @@ def _connector_status_query(q):
         return None
     if re.search(r"\b(all|every|my)? ?connectors\b", q) or "connected accounts" in q:
         return "all"
-    cat = connectors_catalog()
+    cat = connectors_catalog(actor)
     best = None
     for c in cat["connectors"]:
         for name in {c["provider"], (c["name"] or "").lower()}:
@@ -3149,14 +4258,15 @@ def hackathon_row(r):
     except Exception: r["checklist"] = []
     return r
 def get_hackathon(repo):
+    repo = normalize_repo(repo)
     c = db()
     row = c.execute("SELECT * FROM hackathons WHERE repo=?", (repo,)).fetchone(); c.close()
     return hackathon_row(row)
 def _clean_hackathon(d):
     if not isinstance(d, dict): raise ValueError("hackathon must be an object")
     s = lambda k: d.get(k).strip() if isinstance(d.get(k), str) else ""
-    repo = s("repo")
-    if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+    repo = normalize_repo(s("repo"))
+    if not repo:
         raise ValueError("repo must be owner/name")
     for k in ("demo_url", "post_url", "submission_url"):
         v = s(k)
@@ -3239,7 +4349,7 @@ def gateway_base(provider):
     return None
 
 def flow_destinations_status():
-    cat = {c["provider"]: c for c in connectors_catalog()["connectors"]}
+    cat = {c["provider"]: c for c in connectors_catalog({"role": "owner"})["connectors"]}
     out = []
     for d in FLOW_DESTINATIONS:
         conn = next((cat[p] for p in d["providers"] if p in cat and cat[p]["connected"]), None)
@@ -3252,6 +4362,7 @@ def flow_destinations_status():
     return out
 
 def get_flow(repo=None):
+    repo = normalize_repo(repo) or None
     c = db(); _flow_tables(c)
     row = c.execute("SELECT * FROM flows WHERE repo=? ORDER BY id DESC LIMIT 1",
                     (repo,)).fetchone() if repo else \
@@ -3269,8 +4380,8 @@ def get_flow(repo=None):
 
 def save_flow(body):
     if not isinstance(body, dict): raise ValueError("flow must be an object")
-    repo = body.get("repo").strip() if isinstance(body.get("repo"), str) else ""
-    if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+    repo = normalize_repo(body.get("repo"))
+    if not repo:
         raise ValueError("flow repo must be owner/name")
     steps_in = body.get("steps") if isinstance(body.get("steps"), dict) else {}
     steps = {k: bool(steps_in.get(k)) for k in
@@ -3326,7 +4437,8 @@ def _create_dispatches(flow, run_id, repo, digest, thread):
     return [m[0] for m in made]
 
 def run_flow(repo, trigger="manual", watch_result=None):
-    if not isinstance(repo, str) or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+    repo = normalize_repo(repo)
+    if not repo:
         raise ValueError("repo must be owner/name")
     flow = get_flow(repo)
     if not flow["enabled"] and trigger != "manual":

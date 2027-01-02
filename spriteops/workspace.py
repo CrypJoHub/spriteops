@@ -106,22 +106,44 @@ def ensure_workspace(user):
     return {k: row[k] for k in ("id", "owner_id", "name", "created")}, role
 
 
-def _require(user, min_role, workspace_id=None):
-    """Resolve workspace + enforce role. Returns (ws, role)."""
+def resolve(user, workspace_id=None):
+    """Resolve the selected workspace, honouring an explicit id only
+    when this user is actually a member of it. Invites are claimed
+    first (ensure_workspace), so a just-invited workspace resolves."""
     if not user or not user.get("id"):
         raise PermissionError("Sign in with WorkOS to use your workspace.")
     ws, role = ensure_workspace(user)
-    if workspace_id and workspace_id != ws["id"]:
+    if workspace_id and str(workspace_id) != ws["id"]:
         c = _db()
         row = c.execute(
             "SELECT w.*, m.role FROM workspaces w JOIN workspace_members m"
             " ON m.workspace_id=w.id AND m.user_id=? WHERE w.id=?",
-            (user["id"], workspace_id)).fetchone()
+            (user["id"], str(workspace_id))).fetchone()
         c.close()
         if not row:
             raise PermissionError("You are not a member of that workspace.")
         ws = {k: row[k] for k in ("id", "owner_id", "name", "created")}
         role = row["role"]
+    return ws, role
+
+
+def memberships(user):
+    """All workspaces this user belongs to (for the switcher)."""
+    if not user or not user.get("id"):
+        return []
+    ensure_workspace(user)
+    c = _db()
+    rows = [dict(r) for r in c.execute(
+        "SELECT w.id, w.name, m.role FROM workspaces w"
+        " JOIN workspace_members m ON m.workspace_id=w.id AND m.user_id=?"
+        " ORDER BY m.joined", (user["id"],)).fetchall()]
+    c.close()
+    return rows
+
+
+def _require(user, min_role, workspace_id=None):
+    """Resolve workspace + enforce role. Returns (ws, role)."""
+    ws, role = resolve(user, workspace_id)
     if _RANK.get(role, -1) < _RANK[min_role]:
         raise PermissionError(
             f"This needs the {min_role} role; you are {role} in this workspace.")
@@ -173,7 +195,8 @@ def payload(user, workspace_id=None):
         " JOIN workspace_members m ON m.workspace_id=w.id AND m.user_id=?"
         " ORDER BY m.joined", (user["id"],)).fetchall()]
     c.close()
-    return {"workspace": ws, "role": role, "members": members,
+    return {"workspace": ws, "workspace_id": ws["id"], "role": role,
+            "members": members,
             "hackathons": core.workspace_hackathon_rows(ws["id"]),
             "memories": memory.recall(ws["id"], 20),
             "invites": invites, "watchlist": watchlist,
@@ -355,7 +378,7 @@ def act(user, body):
     if action == "reject":
         return decide_approval(user, body.get("id"), False, ws_id)
     if action == "forget_memory":
-        ws, _ = _require(user, "viewer", ws_id)
+        ws, _ = _require(user, "admin", ws_id)
         memory.forget(ws["id"], body.get("key") or "all")
         return payload(user, ws["id"])
     raise ValueError(f"Unknown workspace action: {action or '(empty)'}")

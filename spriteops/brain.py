@@ -13,7 +13,7 @@ usage cost returned by the provider is accumulated in meta and calls stop
 at the cap. Managed OpenRouter usage bills to the Fly/Sprites bill, so it
 is treated as paid unless the model is a :free model.
 """
-import json, os, time, urllib.error, urllib.request
+import json, os, threading, time, urllib.error, urllib.request
 
 FREE_MODELS = {
     "pollinations": ["openai"],
@@ -113,6 +113,10 @@ class BrainError(RuntimeError):
 # 1 reply / 45s per network, so a tool loop's second call would 402 if it
 # went straight back there; remember that and fail over first instead.
 _cooldowns = {}
+# Keyless providers rate-limit per network, and every SpriteOps user
+# shares this Sprite's egress IP. Serialize brain runs so concurrent
+# users queue instead of stampeding the same free-tier limit.
+_RUN_LOCK = threading.RLock()
 # Minimum gap between successful calls, by provider (seconds).
 _MIN_GAP = {"pollinations": 46}
 
@@ -124,7 +128,7 @@ def _cooldown_left(provider):
 def _set_cooldown(provider, seconds):
     if seconds and seconds > 0:
         _cooldowns[provider] = max(_cooldowns.get(provider, 0),
-                                   time.monotonic() + min(float(seconds), 86400))
+                                   time.monotonic() + min(float(seconds), 3600))
 
 
 def _norm_retry(v):
@@ -199,7 +203,8 @@ def _post(url, payload, key=None, timeout=20):
         raise BrainError(f"LLM provider unreachable: {e}")
 
 
-def chat(messages, gateway_openrouter=None, tools=None, spend_used=0.0):
+def chat(messages, gateway_openrouter=None, tools=None, spend_used=0.0,
+         deadline_seconds=150):
     """One chat completion. Returns {text, tool_calls, model, provider, cost}."""
     provs = discover()
     if gateway_openrouter and not any(p["via"] == "fly-connector" for p in provs):
@@ -215,11 +220,11 @@ def chat(messages, gateway_openrouter=None, tools=None, spend_used=0.0):
     # and the shortest wait is bearable, wait it out and retry once instead
     # of dumping the provider's 402/429 on the user.
     try:
-        max_wait = max(0.0, float(os.environ.get("SPRITEOPS_BRAIN_MAX_WAIT", "15")))
+        max_wait = max(0.0, float(os.environ.get("SPRITEOPS_BRAIN_MAX_WAIT", "65")))
     except ValueError:
-        max_wait = 15.0
+        max_wait = 65.0
     errors, waited = [], 0.0
-    deadline = time.monotonic() + 45
+    deadline = time.monotonic() + max(1.0, min(150.0, float(deadline_seconds or 150)))
     for _round in range(3):
         for p in provs:
             if _cooldown_left(p["provider"]) > 0:
@@ -234,8 +239,12 @@ def chat(messages, gateway_openrouter=None, tools=None, spend_used=0.0):
                 payload["tools"] = tools
                 payload["tool_choice"] = "auto"
             url = p["base"] if p["provider"] == "pollinations" else p["base"] + "/chat/completions"
+            remaining = deadline - time.monotonic()
+            if remaining < 1:
+                break
             try:
-                d = _post(url, payload, p["key"])
+                d = _post(url, payload, p["key"],
+                          timeout=max(1.0, min(20.0, remaining)))
             except BrainError as e:
                 errors.append(f"{p['provider']}: {e}")
                 if e.status in (402, 429):
@@ -276,6 +285,12 @@ def chat(messages, gateway_openrouter=None, tools=None, spend_used=0.0):
                 status=429, retry_after=shortest)
         time.sleep(shortest + 1)
         waited += shortest + 1
+    waits = [w for w in (_cooldown_left(p["provider"]) for p in provs) if w > 0]
+    if waits and any("rate" in e or "limit" in e or "quota" in e
+                     for e in errors):
+        raise BrainError("free brain is rate-limited right now"
+                         f"; try again in {_fmt_wait(min(waits))}",
+                         status=429, retry_after=min(waits))
     raise BrainError("; ".join(errors) or "all LLM providers failed")
 
 
@@ -321,9 +336,28 @@ of retrying in a loop. Apply learned memory for this user/workspace when present
 
 def run(question, history, tool_specs, tool_runner, gateway_openrouter=None,
         spend_used=0.0, max_steps=3, memory_context=""):
-    """Tool loop. tool_runner(name, args) -> JSON-able result (may include actions)."""
+    """Tool loop, serialized across users (shared free-tier egress).
+
+    Queuing is bounded: if another Ask holds the brain too long, fail
+    with an honest rate-limit message instead of hanging past the
+    frontend timeout."""
+    if not _RUN_LOCK.acquire(timeout=200):
+        raise BrainError("free brain is busy with another question right "
+                         "now; try again in a minute", status=429,
+                         retry_after=60)
+    try:
+        return _run_locked(question, history, tool_specs, tool_runner,
+                           gateway_openrouter, spend_used, max_steps,
+                           memory_context)
+    finally:
+        _RUN_LOCK.release()
+
+
+def _run_locked(question, history, tool_specs, tool_runner,
+                gateway_openrouter=None, spend_used=0.0, max_steps=3,
+                memory_context=""):
     messages = [{"role": "system", "content": SYSTEM + (("\n\n" + memory_context) if memory_context else "")}]
-    deadline = time.monotonic() + 60
+    deadline = time.monotonic() + 150
     for h in (history or [])[-10:]:
         role = "assistant" if h.get("role") == "assistant" else "user"
         if h.get("text"):
@@ -331,10 +365,40 @@ def run(question, history, tool_specs, tool_runner, gateway_openrouter=None,
     messages.append({"role": "user", "content": question})
     actions, used, cost, model, provider = [], [], 0.0, None, None
     spent = spend_used
+    tool_results = []
+    def _tool_fallback(note):
+        # A rate limit after tools already ran must not throw the work
+        # away or leave Ask stuck: answer from the real tool results.
+        bits = []
+        for name, result in tool_results[-3:]:
+            if isinstance(result, dict):
+                text = (result.get("report") or result.get("answer")
+                        or result.get("summary") or result.get("error"))
+                if not text:
+                    text = json.dumps(result, default=str)[:800]
+            else:
+                text = str(result)[:800]
+            bits.append(f"{name}: {text}")
+        return {"answer": ("\n".join(bits) + f"\n({note})").strip(),
+                "actions": actions, "tools_used": used, "model": model,
+                "provider": provider, "cost": cost}
     for _ in range(max_steps):
-        if time.monotonic() > deadline:
+        remaining = deadline - time.monotonic()
+        if remaining < 2:
+            if tool_results:
+                return _tool_fallback("free brain ran out of time; "
+                                      "this is the live tool result")
             break
-        r = chat(messages, gateway_openrouter, tools=tool_specs, spend_used=spent)
+        try:
+            r = chat(messages, gateway_openrouter, tools=tool_specs,
+                     spend_used=spent, deadline_seconds=remaining)
+        except BrainError as e:
+            if tool_results:
+                return _tool_fallback(f"free brain is rate-limited right "
+                                      f"now ({e}); this is the live "
+                                      "tool result, ask again in a minute "
+                                      "for a polished summary")
+            raise
         cost += r["cost"]; spent += r["cost"]; model = r["model"]
         provider = r["provider"]
         if not r["tool_calls"]:
@@ -363,8 +427,12 @@ def run(question, history, tool_specs, tool_runner, gateway_openrouter=None,
                 result = {"error": str(e)[:300]}
             if isinstance(result, dict) and result.get("actions"):
                 actions += result.pop("actions")
+            tool_results.append((name, result))
             messages.append({"role": "tool", "tool_call_id": tc.get("id", name),
                              "content": json.dumps(result, default=str)[:6000]})
+    if tool_results:
+        return _tool_fallback("tool steps done; ask me to narrow it down "
+                              "for more")
     return {"answer": "I ran several tool steps and need you to narrow that down.",
             "actions": actions, "tools_used": used, "model": model,
             "provider": provider, "cost": cost}

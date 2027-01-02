@@ -16,6 +16,9 @@ API = os.environ.get("FLY_SPRITES_API", "https://api.sprites.dev").rstrip("/")
 SPRITE = os.environ.get("FLY_SPRITE_NAME", "spriteops")
 ORG = os.environ.get("FLY_ORG", "crypjo-hub")
 OWNER = os.environ.get("SPRITEOPS_OWNER_LOGIN", "CrypJoHub")
+OWNER_EMAIL = os.environ.get("SPRITEOPS_OWNER_EMAIL",
+                             "joshuamatthew044@gmail.com").lower()
+OWNER_WORKOS_ID = os.environ.get("SPRITEOPS_OWNER_WORKOS_ID", "")
 VERSION = "2026-12-01"
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-:]{0,127}$")
@@ -33,6 +36,17 @@ def configured():
 
 def is_owner(user):
     return bool(user) and str(user.get("login", "")).lower() == OWNER.lower()
+
+def is_admin(github_user=None, workos_user=None):
+    """Platform admin = Sethman only: owner GitHub, or verified owner
+    WorkOS identity (exact id if configured, else verified email)."""
+    if is_owner(github_user):
+        return True
+    w = workos_user or {}
+    if OWNER_WORKOS_ID and str(w.get("id") or "") == OWNER_WORKOS_ID:
+        return True
+    return bool(w.get("email_verified") is True
+                and str(w.get("email") or "").lower() == OWNER_EMAIL)
 
 
 _SECRET_VALUE = re.compile(
@@ -252,6 +266,29 @@ def set_workos_env(client_id, api_key):
         raise FlyError(400, {"message": "API key must look like sk_..."})
     return _update_service_env({"WORKOS_CLIENT_ID": client_id,
                                 "WORKOS_API_KEY": api_key})
+
+
+OAUTH_SETUP_PROVIDERS = ("box", "gitlab", "slack")
+
+
+def set_oauth_env(provider, client_id, client_secret):
+    """Set <PROVIDER>_OAUTH_CLIENT_ID/SECRET in the http service env.
+    Values arrive only over the owner-only setup form (HTTPS POST to
+    this service, pasted by the owner from the provider console) and
+    are written straight to the service env; never returned, logged
+    or stored on disk."""
+    provider = str(provider or "").strip().lower()
+    if provider not in OAUTH_SETUP_PROVIDERS:
+        raise FlyError(400, {"message": "provider must be box, gitlab or slack"})
+    client_id = str(client_id or "").strip()
+    client_secret = str(client_secret or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9._\-]{8,256}", client_id):
+        raise FlyError(400, {"message": "client ID looks invalid"})
+    if not re.fullmatch(r"[A-Za-z0-9._\-]{8,256}", client_secret):
+        raise FlyError(400, {"message": "client secret looks invalid"})
+    p = provider.upper()
+    return _update_service_env({f"{p}_OAUTH_CLIENT_ID": client_id,
+                                f"{p}_OAUTH_CLIENT_SECRET": client_secret})
 
 
 def restart_http_service():
@@ -608,6 +645,23 @@ def _machines_api(method, path, body=None, timeout=25):
         raise FlyError(e.code, {"message": e.read()[:300].decode(
             "utf-8", "replace")})
 
+
+def list_sprite_names():
+    """All Sprite names in the org, or None when unreadable."""
+    if not configured():
+        return None
+    try:
+        data = api("GET", "/v1/sprites?max_results=100", timeout=8)
+        rows = data.get("sprites") or data.get("data") or data
+        if isinstance(rows, list):
+            return [str(r.get("name") or "") for r in rows
+                    if isinstance(r, dict) and r.get("name")]
+    except Exception:
+        pass
+    return None
+
+def invalidate_usage_cache():
+    _usage_cache["ts"] = 0.0
 
 def usage_counts():
     """Real Sprite/Machine counts for Agent Plan caps (60s cache).

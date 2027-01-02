@@ -20,6 +20,7 @@ API = "https://api.workos.com"
 SESSION_COOKIE = "spriteops_workos_session"
 STATE_COOKIE = "spriteops_workos_state"
 SESSION_TTL = 2592000  # 30 days, same cap as GitHub sessions
+_profile_cache = {}  # user_id -> (checked_at, verified); backfill only
 
 
 def configured():
@@ -81,6 +82,25 @@ def _jwt_claims(token):
         return {}
 
 
+def _fetch_user(user_id):
+    """Authoritative WorkOS profile (email_verified) via API key.
+    Used to backfill sessions created before email_verified was stored;
+    returns {} on any failure so sign-in never breaks."""
+    key = os.environ.get("WORKOS_API_KEY") or ""
+    if not key or not user_id:
+        return {}
+    req = urllib.request.Request(
+        API + "/user_management/users/" + urllib.parse.quote(str(user_id)),
+        headers={"Authorization": "Bearer " + key,
+                 "User-Agent": "SpriteOps"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            d = json.load(r)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
 def _db():
     c = core.db()
     c.executescript("""
@@ -90,6 +110,10 @@ def _db():
     CREATE TABLE IF NOT EXISTS workos_sessions(
       id TEXT PRIMARY KEY, user_id TEXT, workos_session_id TEXT,
       access_exp REAL, created REAL);""")
+    cols = [r[1] for r in c.execute("PRAGMA table_info(workos_users)")]
+    if "email_verified" not in cols:
+        c.execute("ALTER TABLE workos_users ADD COLUMN email_verified INTEGER")
+        c.commit()
     return c
 
 
@@ -101,10 +125,11 @@ def create_session(auth):
     claims = _jwt_claims(auth.get("access_token") or "")
     c = _db()
     refresh = auth.get("refresh_token") or ""
-    c.execute("INSERT OR REPLACE INTO workos_users VALUES(?,?,?,?,?,?,?)",
+    c.execute("INSERT OR REPLACE INTO workos_users VALUES(?,?,?,?,?,?,?,?)",
               (user["id"], user.get("email") or "", user.get("first_name") or "",
                user.get("last_name") or "", user.get("profile_picture_url") or "",
-               core._enc(refresh) if refresh else "", time.time()))
+               core._enc(refresh) if refresh else "", time.time(),
+               1 if user.get("email_verified") is True else 0))
     sid = secrets.token_urlsafe(32)
     c.execute("INSERT INTO workos_sessions VALUES(?,?,?,?,?)",
               (sid, user["id"], claims.get("sid") or "",
@@ -117,7 +142,8 @@ def create_session(auth):
             "email": user.get("email") or "",
             "first_name": user.get("first_name") or "",
             "last_name": user.get("last_name") or "",
-            "profile_picture_url": user.get("profile_picture_url") or ""}))
+            "profile_picture_url": user.get("profile_picture_url") or "",
+            "email_verified": user.get("email_verified") is True}))
     except Exception:
         pass
     return sid
@@ -125,7 +151,9 @@ def create_session(auth):
 
 def _public(row):
     name = " ".join(x for x in (row["first_name"], row["last_name"]) if x).strip()
+    verified = row["email_verified"] if "email_verified" in row.keys() else None
     return {"id": row["id"], "email": row["email"], "name": name or row["email"],
+            "email_verified": verified == 1,
             "profile_picture_url": row["profile_picture_url"] or None}
 
 
@@ -148,6 +176,17 @@ def session_user(sid):
                                   "refresh_token": core._dec(row["refresh_token"])})
             claims = _jwt_claims(auth.get("access_token") or "")
             new_refresh = auth.get("refresh_token") or ""
+            ru = auth.get("user") or {}
+            if ru.get("id") == row["id"]:
+                c.execute("UPDATE workos_users SET email=?, first_name=?, "
+                          "last_name=?, profile_picture_url=?, "
+                          "email_verified=?, updated=? WHERE id=?",
+                          (ru.get("email") or row["email"],
+                           ru.get("first_name") or row["first_name"],
+                           ru.get("last_name") or row["last_name"],
+                           ru.get("profile_picture_url") or row["profile_picture_url"],
+                           1 if ru.get("email_verified") is True else 0,
+                           time.time(), row["id"]))
             if new_refresh:
                 c.execute("UPDATE workos_users SET refresh_token=?, updated=? WHERE id=?",
                           (core._enc(new_refresh), time.time(), row["id"]))
@@ -158,6 +197,28 @@ def session_user(sid):
         except Exception:
             c.execute("DELETE FROM workos_sessions WHERE id=?", (sid,))
             c.commit(); c.close(); return None
+    # Backfill: sessions created before email_verified was stored read
+    # as unverified forever (owner showed as member). Ask WorkOS once
+    # (cached 5 min in-process), persist the authoritative flag.
+    verified = row["email_verified"] if "email_verified" in row.keys() else None
+    if verified != 1:
+        now = time.time()
+        hit = _profile_cache.get(row["id"])
+        if not hit or now - hit[0] > 300:
+            prof = _fetch_user(row["id"])
+            if prof.get("id") == row["id"] and "email_verified" in prof:
+                v = 1 if prof.get("email_verified") is True else 0
+                c.execute("UPDATE workos_users SET email=?, email_verified=?, "
+                          "updated=? WHERE id=?",
+                          (prof.get("email") or row["email"], v, now, row["id"]))
+                c.commit()
+                _profile_cache[row["id"]] = (now, v)
+                row = c.execute(
+                    "SELECT u.*, s.access_exp, s.created FROM workos_sessions s "
+                    "JOIN workos_users u ON u.id=s.user_id WHERE s.id=?",
+                    (sid,)).fetchone()
+            else:
+                _profile_cache[row["id"]] = (now, verified)
     user = _public(row); c.close(); return user
 
 
