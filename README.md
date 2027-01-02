@@ -91,7 +91,18 @@ request a repo watch), member (add/remove workspace repos), admin
 everything; cannot be removed or demoted). API: `GET /api/workspace`,
 `POST /api/workspace {action: rename|invite|set_role|remove_member|
 watch_add|watch_remove|approve|reject|forget_memory, ...}`; `GET /api/me` also
-reports the caller's `workspace: {id, name, role}`.
+reports the caller's `workspace: {id, name, role}`. Build v17
+(2027-01-02): invited workspaces are reachable via a persisted
+workspace switcher (Connectors + Settings); the selected
+`workspace_id` is sent with state/workspace/sandbox/connector/Ask
+calls and honoured server-side only for members. Member runs and
+digest artifacts are derived from that workspace's own snapshots so
+totals, lists and Ask agree; member Box archive/test uses their own
+Box token; Connector Flow and Run Repro show owner-only notes instead
+of dead buttons; the hackathon follow-up renders in member Settings
+and saves per selected workspace; Test Connector reports own-GitHub
+success; disconnect deletes session + workspace-bound GitHub; member
+sleep is an honest local Pause Here (shared Sprite stays up).
 
 ### Learning memory + drafts
 She progressively gets smarter per workspace: preferences, corrections
@@ -200,3 +211,21 @@ usage). Sub-cent sandbox metering shows 4 decimals (e.g. $0.0003), never
 a rounded $0.00. Fly month billing is unavailable in-Sprite and shown as
 unavailable, not zero. Anonymous sees public SpriteOps only; members see
 their workspace only; owner sees global.
+
+## Per-user connector connections (real, not generic)
+- **API-key connectors (49 of the catalog):** a signed-in user clicks
+  Connect, pastes their OWN key; SpriteOps validates it live against the
+  provider's real identity/account endpoint (`spriteops/connectors_real.py`)
+  and only then stores it encrypted under that user's workspace scope.
+  Invalid keys are rejected and never stored. Disconnect removes only
+  their own connection.
+- **OAuth connectors:** GitHub and Box flows exist; GitLab and Slack flows
+  exist too. Each needs an OAuth app registered by the platform owner with
+  redirect URI `https://spriteops-cal6v.sprites.app/auth/<provider>/callback`
+  and env `<PROVIDER>_OAUTH_CLIENT_ID` / `<PROVIDER>_OAUTH_CLIENT_SECRET`
+  on the Sprite (Box: `BOX_OAUTH_CLIENT_ID/SECRET`, app created at
+  developer.box.com under the owner's Box account, OAuth 2.0 with
+  read/write scopes). Until set, status honestly reads setup required.
+  Per-user Box tokens auto-refresh with the stored refresh token.
+- Providers with no validation endpoint wired refuse unverified connect
+  rather than faking a connected state.
