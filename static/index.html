@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SpriteOps</title><link rel="icon" type="image/png" href="favicon.png">
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SpriteOps</title><meta name="spriteops-build" content="2027-01-02-cap-slot-note-v30"><link rel="icon" type="image/png" href="favicon.png">
 <style>
 @font-face{font-family:Inter;src:url(inter-latin-400-normal.woff2);font-weight:400}@font-face{font-family:Inter;src:url(inter-latin-500-normal.woff2);font-weight:500}@font-face{font-family:Inter;src:url(inter-latin-600-normal.woff2);font-weight:600}
 *{box-sizing:border-box;margin:0}:root{--bg:#fcfcfc;--panel:#fcfcfc;--ink:#15181d;--mut:#5c6572;--faint:#8b95a3;--orange:#ff6a2b;--green:#12a978;--cyan:#0aa7c2;--violet:#7c6cf0;--amber:#e0a33e;--red:#d9534f;
@@ -427,6 +427,9 @@ body.sweater-on *::-webkit-scrollbar-thumb{background:linear-gradient(145deg,#ff
 .chat-iconbtn{margin-left:auto;width:42px;height:42px;border-radius:14px;border:1px solid #ffffffcc;background:var(--panel);box-shadow:var(--raised-sm);font-size:18px;line-height:1;color:var(--ink);cursor:pointer;flex:none;display:grid;place-items:center}
 .chat-iconbtn:active{box-shadow:var(--inset-sm)}
 .chathead,.chat-thread,.chat-mobilebar{display:none}
+/* Default Talk card stays compact: full thread only in expanded chat.
+   The latest answer still shows below in #voiceAnswer. */
+body:not(.chat-max) .chat-thread{display:none!important}
 .logs-card .logdot{display:none}
 .max-log-note{display:none}
 body.chat-max .wrap{max-width:1460px;display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:26px;align-items:stretch}
@@ -840,7 +843,7 @@ body.sweater-on .sbx-rolepill .sbx-thumb{transition:none}
 .sbx-agent-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .sbx-pill{font-size:11px;padding:3px 9px;border-radius:999px;background:#eef6ee;color:#2e7d32}
 .sbx-pill.failed,.sbx-pill.blocked{background:#fdecec;color:#b42318}
-.sbx-pill.running,.sbx-pill.planned,.sbx-pill.pending_approval{background:#eef3fe;color:#2f7af5}
+.sbx-pill.running,.sbx-pill.planned,.sbx-pill.pending_approval,.sbx-pill.queued{background:#eef3fe;color:#2f7af5}
 .sbx-line{font-size:13px;margin:6px 0;color:var(--mut)}.sbx-line b{color:inherit}
 .sbx-bar{height:5px;border-radius:99px;background:var(--well,#eee);margin:10px 0;overflow:hidden}.sbx-bar i{display:block;height:100%;background:#2f7af5;border-radius:99px}
 .sbx-log-empty{opacity:.75}
@@ -1536,6 +1539,31 @@ body:not(.sweater-on) .axill-wordmark{display:inline-flex;align-items:center;gap
  .dots{flex-basis:calc(100% - 96px)!important}
  body:not(.sweater-on) .dots a,body.sweater-on .dots a{padding:.3rem .5rem;font-size:.74rem;min-height:1.9rem}
 }
+
+/* Scrollbar v2 (approved sample): Activity's thin grey thumb, no track/groove, everywhere. */
+*{scrollbar-width:thin!important;scrollbar-color:rgba(60,68,82,.38) transparent!important}
+*::-webkit-scrollbar{width:4px!important;height:4px!important}
+*::-webkit-scrollbar-track{background:transparent!important;box-shadow:none!important;border-radius:999px}
+*::-webkit-scrollbar-thumb{background:rgba(60,68,82,.38)!important;border:0!important;border-radius:999px;box-shadow:none!important;background-clip:padding-box}
+*::-webkit-scrollbar-thumb:hover{background:rgba(60,68,82,.52)!important;background-clip:padding-box}
+*::-webkit-scrollbar-thumb:active{background:rgba(60,68,82,.62)!important;background-clip:padding-box}
+*::-webkit-scrollbar-corner{background:transparent!important}
+body.sweater-on *{scrollbar-color:rgba(60,68,82,.38) transparent!important}
+body.sweater-on *::-webkit-scrollbar-track{background:transparent!important;box-shadow:none!important}
+body.sweater-on *::-webkit-scrollbar-thumb{background:rgba(60,68,82,.38)!important;border:0!important;box-shadow:none!important}
+.card,.well,.act-list{scrollbar-width:thin!important;scrollbar-color:rgba(60,68,82,.38) transparent!important}
+#connCatalog{scrollbar-width:none!important}
+#connCatalog::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}
+.conn-scrollbar{width:4px!important;right:1px;background:transparent!important;box-shadow:none!important;border-radius:999px}
+.conn-scroll-thumb{left:0!important;right:0!important;background:rgba(60,68,82,.38)!important;border-radius:999px}
+.conn-scroll-thumb:active{background:rgba(60,68,82,.62)!important}
+.run-history-scroll{max-height:440px;overflow-y:auto;overscroll-behavior:contain;padding-right:6px;scrollbar-width:thin;scrollbar-color:rgba(60,68,82,.38) transparent}
+.run-history-scroll::-webkit-scrollbar{width:4px}
+.run-history-scroll::-webkit-scrollbar-track{background:transparent}
+.run-history-scroll::-webkit-scrollbar-thumb{background:rgba(60,68,82,.38);border-radius:999px}
+@media(max-width:700px){.run-history-scroll{max-height:420px}}
+.dots,.tabs{scrollbar-width:none!important}
+.dots::-webkit-scrollbar,.tabs::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}
 </style>
 </head><body data-state="sleeping" data-view="overview"><div class="wrap">
 <div class="topbar">
@@ -1593,12 +1621,12 @@ if(on)requestAnimationFrame(function(){nav.scrollLeft=Math.max(0,a.offsetLeft-(n
 <button class="btn" id="micBtn"><svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 19v3"/></svg>Talk</button></div>
 <div id="heardStatus" role="status" aria-live="polite"></div>
 <div id="voiceAnswer" role="status"></div></section>
-<div id="listenIndicator" role="status" style="display:none;position:fixed;top:14px;right:14px;z-index:61;background:var(--panel);border:1px solid #ffffffcc;border-radius:999px;box-shadow:var(--raised-sm);padding:9px 15px;font-size:12.5px;font-weight:600;align-items:center;gap:8px"><span style="width:9px;height:9px;border-radius:50%;background:var(--red);animation:pulse 1.2s infinite"></span>Listening in background</div>
+<div id="listenIndicator" role="status" style="display:none;position:fixed;top:64px;right:14px;z-index:61;pointer-events:none;background:var(--panel);border:1px solid #ffffffcc;border-radius:999px;box-shadow:var(--raised-sm);padding:9px 15px;font-size:12.5px;font-weight:600;align-items:center;gap:8px"><span style="width:9px;height:9px;border-radius:50%;background:var(--red);animation:pulse 1.2s infinite"></span>Listening in background</div>
 <div id="statusToast" role="status" aria-live="polite"><span class="sdot"></span><span id="statusText"></span></div>
 
 
 <canvas id="wordmark" aria-hidden="true"></canvas>
-<footer><span>SpriteOps · Fly.io Sprites</span><span>Live on Sprite</span></footer>
+<footer><span>SpriteOps · Fly.io Sprites</span><span>Build 2027-01-02-cap-slot-note-v30</span><span>Live on Sprite</span></footer>
 </div>
 <script>
 const GH='<svg viewBox="0 0 16 16" width="18" height="18" fill="#15181d"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.06-.01 1.93-.01 2.19 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>';
@@ -1623,7 +1651,8 @@ function syncConnectorHeadStats(){
  document.querySelectorAll('.head-stats>span').forEach(cell=>{
   const label=cell.querySelector('small')?.textContent.trim(),value=cell.querySelector('b');
   if(!value)return;
-  if(label==='Box'&&window._box)value.textContent=window._box.connected?'Connected':'Not granted';
+  if(label==='Box'&&window._box)value.textContent=window._box.connected?('Connected'+(window._box.account?' · '+window._box.account:'')):'Not connected';
+  if(label==='GitHub'&&window._cat){const g=window._cat.connectors.find(c=>c.provider==='github');if(g)value.textContent=g.connected?('Connected'+(g.account?' · '+g.account:'')):'Not connected'}
   if(label==='Catalog'&&window._cat)value.textContent=String(window._cat.connectors.length);
  });
 }
@@ -1631,7 +1660,7 @@ function connectors(extra){const on=DATA.mode==='sprites-connector';
  const fl=(DATA.flow&&DATA.flow.flow)||{};const pend=((DATA.flow||{}).dispatches||[]).filter(d=>d.status==='pending_approval').length;
  return `<div class="card"><h3>Connectors &amp; State Management</h3>
 <div class="conn"><div class="ic">▦</div><div><b>Persistent Disk</b><span>${totals().artifacts} artifacts · ${fmtBytes(totals().disk_bytes)}</span></div><span class="dot"></span></div>
-<div class="conn"><div class="ic">⇶</div><div><b>Connector Flow</b><span>${fl.enabled?'Enabled for '+esc(fl.repo):'Not enabled'}${pend?' · '+pend+' awaiting approval':''}</span></div>${fl.enabled?'<span class="dot"></span>':''}</div>
+<div class="conn"><div class="ic">⇶</div><div><b>Connector Flow</b><span>${DATA.role!=='owner'?'Owner-only · your connectors below are yours':fl.enabled?'Enabled for '+esc(fl.repo):'Not enabled'}${DATA.role==='owner'&&pend?' · '+pend+' awaiting approval':''}</span></div>${DATA.role==='owner'&&fl.enabled?'<span class="dot"></span>':''}</div>
 ${extra||''}</div>`}
 const realLogs=()=>{const ev=DATA.events||[];
  if(ev.length){const rows=[];for(const e of ev){const last=rows[rows.length-1];
@@ -1647,31 +1676,50 @@ const fmtBytes=b=>b==null?'unavailable':!b?'0 B':b<1024?b+' B':b<1048576?(b/1024
 function syncStrip(){const on=DATA.mode==='sprites-connector';
  const set=(id,v)=>{const e=document.getElementById(id);if(e)e.textContent=v};
  set('crumbRepo',repo()||'no repo watched yet');
- set('stripConn',on?'GitHub connected':DATA.mode);
+ set('stripConn',window._me&&window._me.user?('GitHub · '+window._me.user):(DATA.role==='owner'&&on?'GitHub connected':'GitHub not connected'));
  set('stripDisk',totals().artifacts+' artifacts · '+fmtBytes(totals().disk_bytes));
  const ph=(DATA.phase||{}).name;
  set('stripCost',ph==='sleeping'?'$0.00 while asleep':'Awake · see Fly dashboard')}
 let DATA={mode:'…',watchlist:[],runs:[],artifacts:[],snapshots:[],phase:{name:'sleeping'}};
+let _identityEpoch=0,_identityKey=null,localPaused=false;
+const isOwnerUi=()=>DATA.role==='owner'||(window._me&&window._me.role==='owner');
+function selectedWorkspaceId(){try{return localStorage.spriteopsWorkspaceId||(window._ws&&window._ws.workspace&&window._ws.workspace.id)||(window._me&&window._me.workspace&&window._me.workspace.id)||DATA.workspace_id||''}catch(e){return DATA.workspace_id||''}}
+function setSelectedWorkspaceId(id){try{if(id)localStorage.spriteopsWorkspaceId=id;else localStorage.removeItem('spriteopsWorkspaceId')}catch(e){}}
+const wsQs=path=>{const id=selectedWorkspaceId();if(!id)return path;return path+(path.includes('?')?'&':'?')+'workspace_id='+encodeURIComponent(id)};
+const wsBody=body=>{const id=selectedWorkspaceId();return id?{...(body||{}),workspace_id:id}:(body||{})};
+const authUrl=path=>wsQs(path);
+async function switchWorkspace(id){if(!id||id===selectedWorkspaceId()&&window._ws&&window._ws.workspace&&window._ws.workspace.id===id)return;
+ setSelectedWorkspaceId(id);localPaused=false;clearIdentityState();
+ await loadMe();await loadState();
+ const name=(window._me&&window._me.workspace&&window._me.workspace.name)||'workspace';
+ route();await loadWorkspace();await loadConnectors();loadBox();loadSandboxes();
+ showStatus('Workspace — switched to '+name+'. Its watchlist, connectors, runs and hackathon are now shown.','success',{major:true})}
+function clearIdentityState(){_identityEpoch++;window._me=null;window._cat=null;window._box=null;window._repos=null;window._reposFor=null;window._ws=null;window._sbxPreview=null;try{FLY=null}catch(e){}DATA={mode:'not-connected',watchlist:[],runs:[],artifacts:[],snapshots:[],events:[],activity:[],artifacts:[],hackathons:[],flow:{destinations:[],dispatches:[]},totals:{runs:0,artifacts:0,snapshots:0},phase:{name:'sleeping'}};selectedRepo='';try{sessionStorage.removeItem('spriteopsRepo');sessionStorage.removeItem('spriteopsChat');sessionStorage.removeItem('spriteopsGreeted')}catch(e){}try{chatData=[]}catch(e){}const wp=document.getElementById('workspacePanel');if(wp)wp.innerHTML='<h3>Your workspace</h3><p style="font-size:13.5px;color:var(--mut)">Sign in with WorkOS and your own workspace appears here.</p>'}
+function noteIdentity(me){const wu=me&&me.workos&&me.workos.user;const key=[me&&me.role||'',me&&me.user||'',wu&&(wu.id||wu.email)||'',me&&me.workspace&&me.workspace.id||''].join('|');let stored=null;try{stored=sessionStorage.spriteopsIdentity||null}catch(e){}let cleared=false;if(key!==_identityKey&&(stored!==key||_identityKey!==null)){clearIdentityState();cleared=true;try{renderChat()}catch(e){}}try{sessionStorage.spriteopsIdentity=key}catch(e){}_identityKey=key;return cleared}
 function fmtUsd(v){if(v==null||isNaN(v))return'unavailable';v=Number(v);return '$'+(Math.abs(v)<0.01?v.toFixed(4):v.toFixed(2))}
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let selectedRepo=sessionStorage.spriteopsRepo||'';
-const setSelectedRepo=r=>{selectedRepo=r||'';if(r)sessionStorage.spriteopsRepo=r};
-const repo=()=>selectedRepo||(DATA.watchlist[0]&&DATA.watchlist[0].repo)||(DATA.snapshots[0]&&DATA.snapshots[0].repo)||'';
+/* Dropdown labels read 'owner/name \u00b7 private \u00b7 0 open' \u2014 the
+   label must never reach validation/storage. parseRepo strips the
+   suffix (and GitHub URLs) on every surface. */
+const parseRepo=v=>{if(typeof v!=='string')return '';let t=v.trim().replace(/^["'`<>]+|["'`<>]+$/g,'').replace(/^(?:https?:\/\/)?(?:www\.)?github\.com\//i,'');t=t.split(/[\s\u00b7\u2022|()[\],;]/)[0].replace(/["'`<>]+$/,'').replace(/\.+$/,'');if(/\.git$/i.test(t))t=t.slice(0,-4);return /^[\w.-]+\/[\w.-]+$/.test(t)?t:''};
+let selectedRepo=parseRepo(sessionStorage.spriteopsRepo||'');
+const setSelectedRepo=r=>{selectedRepo=parseRepo(r);if(selectedRepo)sessionStorage.spriteopsRepo=selectedRepo;else sessionStorage.removeItem('spriteopsRepo')};
+const repo=()=>parseRepo(selectedRepo)||parseRepo(DATA.watchlist[0]&&DATA.watchlist[0].repo)||parseRepo(DATA.snapshots[0]&&DATA.snapshots[0].repo)||'';
 const latestDigest=()=>(DATA.snapshots[0]&&DATA.snapshots[0].digest)||'No digest yet.';
-const latestThread=()=>{const a=DATA.artifacts.find(x=>x.kind==='digest');if(!a||!a.body)return 'Draft thread appears after a watch.';const i=a.body.indexOf('## Draft thread');return i>=0?a.body.slice(i+15).trim():a.body};
+const latestThread=()=>{const snap=DATA.snapshots[0];if(snap&&Array.isArray(snap.thread)&&snap.thread.length)return snap.thread.join('\n\n---\n');const a=DATA.artifacts.find(x=>x.kind==='digest');if(!a||!a.body)return 'Draft thread appears after a watch.';const i=a.body.indexOf('## Draft thread');return i>=0?a.body.slice(i+15).trim():a.body};
 const snapFor=r=>(DATA.snapshots||[]).find(x=>x.repo===r)||null;
 const openCount=r=>{const x=r?snapFor(r):DATA.snapshots[0];return x&&x.open_count!=null?String(x.open_count):'—'};
-const digestRepo=()=>(DATA.snapshots[0]&&DATA.snapshots[0].repo)||repo();
+const digestRepo=()=>parseRepo(DATA.snapshots[0]&&DATA.snapshots[0].repo)||parseRepo(DATA.watchlist[0]&&DATA.watchlist[0].repo)||'';
 const digestSource=()=>{const m=String(latestDigest()).match(/^Source: (.+)$/m);return m?m[1]:'—'};
 const fmtTs=t=>t?new Date(t*1000).toLocaleString(undefined,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZoneName:'short'}):'—';
 const phaseLabel=()=>{const n=(DATA.phase&&DATA.phase.name)||'sleeping';return (STATES[n]&&STATES[n].label)||n};
 let awakeTimer=null;
-function stayAwake(){clearTimeout(awakeTimer);if(localStorage.spriteopsSleepZero==='0')return;awakeTimer=setTimeout(()=>{setState('sleeping');fetch('/api/sleep',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).catch(()=>{})},600000)}
+function stayAwake(){clearTimeout(awakeTimer);if(localStorage.spriteopsSleepZero==='0')return;awakeTimer=setTimeout(()=>{if(isOwnerUi()){setState('sleeping');fetch('/api/sleep',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(wsBody({}))}).catch(()=>{})}else{localPaused=true;setState('sleeping');showStatus('Paused here after 10 min idle. The shared Sprite stays up for everyone.','success',{silent:true})}},600000)}
 
 const repoDemoCache={};
 function hackFor(){const r=repo().toLowerCase();const ws=(window._ws&&window._ws.hackathons)||[];return ws.find(h=>String(h.repo||'').toLowerCase()===r)||(DATA.hackathons||[]).find(h=>String(h.repo||'').toLowerCase()===r)||null}
 async function loadRepoDemo(){const r=repo();if(!r||(hackFor()&&hackFor().demo_url))return;
- if(!(r in repoDemoCache)){try{const d=await (await fetch('/api/repo-meta?repo='+encodeURIComponent(r))).json();repoDemoCache[r]=d.homepage||''}catch(e){repoDemoCache[r]=''}
+ if(!(r in repoDemoCache)){try{const d=await (await fetch(wsQs('/api/repo-meta?repo='+encodeURIComponent(r)))).json();repoDemoCache[r]=d.homepage||''}catch(e){repoDemoCache[r]=''}
   if(repo()!==r)return}
  const demo=repoDemoCache[r];const box=document.getElementById('hackDemoLink');const inp=document.getElementById('hackDemo');
  if(box)box.innerHTML=demo?`<a href="${esc(demo)}" target="_blank" rel="noopener">Open demo</a>`:'No demo set';
@@ -1682,6 +1730,7 @@ function countdownTxt(deadline){if(!deadline)return 'No deadline set';
  const d=Math.floor(ms/864e5),h=Math.floor(ms/36e5)%24,m=Math.floor(ms/6e4)%60;
  return d+'d '+h+'h '+m+'m left'}
 function hackCard(){const h=hackFor();const linked=!!h;
+ const _viewer=DATA.role==='member'&&((window._ws&&window._ws.role)==='viewer'||DATA.workspace_role==='viewer');
  const name=h?h.name:'',deadline=h?h.deadline:'';
  const demo=(h&&h.demo_url)||repoDemoCache[repo()]||'',post=h?h.post_url:'',sub=h?h.submission_url:'';
  const next=h?h.next_action:'';
@@ -1697,7 +1746,7 @@ function hackCard(){const h=hackFor();const linked=!!h;
  <div class="kv"><span>Repo</span><b><a href="https://github.com/${esc(repo())}" target="_blank" rel="noopener">${esc(repo())}</a></b></div>
  <div class="kv"><span>Demo</span><b id="hackDemoLink">${demo?`<a href="${esc(demo)}" target="_blank" rel="noopener">Open demo</a>`:'Loading repo demo…'}</b></div>
  <div class="kv"><span>Public post</span><b>${post?`<a href="${esc(post)}" target="_blank" rel="noopener">Open post</a>`:'Not posted yet'}</b></div>
- <div class="kv"><span>Submission</span><b>${sub?`<a href="${esc(sub)}" target="_blank" rel="noopener">Open submission</a>`:'Not submitted yet'}</b></div>
+ <div class="kv"><span>Submission</span><b>${sub?`<a href="${esc(sub)}" target="_blank" rel="noopener">Open submission</a>`:(checklist.some(x=>x.label==='Submitted'&&x.done)?'Submitted':'Not submitted yet')}</b></div>
  ${next?`<div class="item"><b>Next action</b><p>${esc(next)}</p></div>`:''}
  <form class="hack-form" id="hackForm">
   <label>Hackathon name<input id="hackName" type="text" placeholder="Hackathon name" value="${esc(name)}"></label>
@@ -1706,7 +1755,8 @@ function hackCard(){const h=hackFor();const linked=!!h;
   <label>Public post URL<input id="hackPost" type="url" placeholder="https://x.com/…" value="${esc(post)}"></label>
   <label>Submission URL<input id="hackSub" type="url" placeholder="https://…" value="${esc(sub)}"></label>
   <label>Next action<input id="hackNext" type="text" placeholder="Record the 60s demo" value="${esc(next)}"></label>
-  <button class="btn primary" type="submit" id="hackSave">${linked?'Save follow-up':'Link repo to hackathon'}</button>
+  <button class="btn primary" type="submit" id="hackSave" ${_viewer?'disabled title="Workspace viewers are read-only"':''}>${linked?'Save follow-up':'Link repo to hackathon'}</button>
+  ${_viewer?'<div style="font-size:13px;color:var(--mut)">Workspace viewers are read-only — a member/admin saves the follow-up.</div>':DATA.role==='member'?'<div style="font-size:13px;color:var(--mut)">Saved to this workspace only, for this exact repo.</div>':''}
   <div id="hackStatus" style="font-size:13px;color:var(--mut)"></div>
  </form></div>`}
 async function saveHack(){await loadRepoDemo();const h=hackFor();
@@ -1717,16 +1767,22 @@ async function saveHack(){await loadRepoDemo();const h=hackFor();
   post_url:document.getElementById('hackPost').value.trim(),submission_url:document.getElementById('hackSub').value.trim(),
   next_action:document.getElementById('hackNext').value,checklist};
  const st=document.getElementById('hackStatus');st.textContent='Saving…';showStatus('Hackathon follow-up — saving…','working');
- try{let r=await fetch('/api/hackathon',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  let d=await r.json();
-  if(!r.ok&&(r.status===401||r.status===403)&&window._me&&window._me.workos&&window._me.workos.user){
-   /* member: save into own workspace, exact repo, never global */
-   r=await fetch('/api/workspace',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'hackathon_save',...body})});
-   d=await r.json();if(r.ok)window._ws=d;}
+ try{if(!body.repo)throw new Error('Pick a repo on Watchlist first, then link it here.');
+  let r,d;
+  if(DATA.role==='owner'){
+   r=await fetch('/api/hackathon',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+   d=await r.json();
+  }else if(window._me&&window._me.workos&&window._me.workos.user){
+   /* member: save into the SELECTED workspace, exact repo, never global */
+   r=await fetch('/api/workspace',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(wsBody({action:'hackathon_save',...body}))});
+   d=await r.json();if(r.ok)window._ws=d;
+  }else throw new Error('Sign in with WorkOS first — the follow-up saves to your workspace.');
   if(!r.ok)throw new Error(d.error||r.status);
-  await loadState();route();setState('awake');stayAwake();showStatus('Hackathon follow-up — saved. Countdown and checklist updated.','success',{major:true})}
+  await loadState();route();setState('awake');stayAwake();showStatus('Hackathon follow-up — saved'+(DATA.role==='member'?' to this workspace':'')+'. Countdown and checklist updated.','success',{major:true})}
  catch(e){st.textContent='Could not save: '+e.message;setState('error');showStatus('Hackathon follow-up — failed: '+e.message,'failure',{major:true})}}
-function flowCard(){const fs=DATA.flow||{};const fl=fs.flow||{steps:{},destinations:[],enabled:false};
+function flowCard(){if(DATA.role!=='owner')return `<div class="card"><h3>Connector Flow Builder</h3>
+ <p style="font-size:13.5px;color:var(--mut)">Connector Flow and dispatch approvals are <b>owner-only</b> for the shared Sprite, so there are no Save/Run controls here to fail on you. Your own connectors, workspace watchlist, approvals and Box archive above are yours and work in this workspace.</p></div>`;
+ const fs=DATA.flow||{};const fl=fs.flow||{steps:{},destinations:[],enabled:false};
  const sel={};(fl.destinations||[]).forEach(d=>sel[d.id]=d.target||'');
  const step=(k,label)=>`<label class="checkrow"><input type="checkbox" data-flow-step="${k}" ${fl.steps&&fl.steps[k]?'checked':''}><span>${label}</span></label>`;
  const dest=(fs.destinations||[]).map(d=>`<div class="item"><label class="checkrow" style="box-shadow:none;border:0;padding:0;margin:0"><input type="checkbox" data-flow-dest="${d.id}" ${d.id in sel?'checked':''}><span><b>${esc(d.label)}</b> — ${d.id==='bip'?'saved on disk, you post it':!d.in_catalog?'not in connector catalog':d.connected?'connected'+(d.account?' · '+esc(d.account):''):'not connected'}</span></label>
@@ -1893,11 +1949,11 @@ function flyExpanders(sp){
 async function loadFly(){
  const box=document.getElementById('flyBox');if(!box)return;
  const st=document.getElementById('flyStatus');if(st)st.textContent='Loading Fly data…';
- try{const r=await fetch('/api/fly?period='+encodeURIComponent(FLY_PERIOD));const d=await r.json();
+ const ep=_identityEpoch;try{const r=await fetch('/api/fly?period='+encodeURIComponent(FLY_PERIOD),{cache:'no-store'});const d=await r.json();if(ep!==_identityEpoch)return;
   if(!r.ok)throw new Error(d.error||r.status);
   FLY=d;box.innerHTML=flySection();bindFly(box);
   const per=document.getElementById('fly-period');if(per)per.value=FLY_PERIOD;
- }catch(e){if(st)st.textContent=e.message;showStatus('Fly / System — '+e.message,'failure')}}
+ }catch(e){FLY=null;if(box)box.innerHTML='<p class="fly-note">Fly controls are owner-only.</p>';if(st)st.textContent=e.message;showStatus('Fly / System — '+e.message,'failure')}}
 function flyParams(action,el){
  const v=id=>{const e=document.getElementById('fly-'+id);return e?e.value.trim():''};
  const p={};
@@ -1985,7 +2041,7 @@ overview:{state:'sleeping',title:'Repos change. She keeps watch.',sub:'An autono
 <div class="col">${automations('Active Automations & Dispatches',[
  ['Watch: '+esc(repo()||'no repo yet'),'Issues and pull requests diffed against the last snapshot on disk. '+(snapFor(repo())?openCount(repo())+' open in its latest snapshot ('+fmtTs(snapFor(repo()).ts)+').':'No snapshot for this repo yet.'), DATA.runs[0]?fmtTs(DATA.runs[0].ts):'No run yet',0,DATA.runs[0]?'Last run':'Idle'],
  ['Digest & Draft Thread',DATA.artifacts.find(a=>a.kind==='digest')?'Latest digest saved '+fmtTs(DATA.artifacts.find(a=>a.kind==='digest').ts)+', awaiting your approval to post.':'No digest yet. Run a watch first.','Artifacts',0,DATA.artifacts.find(a=>a.kind==='digest')?'Saved':'None yet'],
- ['Connector Flow',((DATA.flow||{}).flow||{}).enabled?'Enabled: change → scan/repro/draft → dispatch after your approval.':'Not enabled. Build it on Connectors.','Connectors',0,((DATA.flow||{}).flow||{}).enabled?'Enabled':'Off']],
+ ['Connector Flow',DATA.role!=='owner'?'Owner-only for the shared Sprite. Your connectors and workspace approvals are on Connectors.':((DATA.flow||{}).flow||{}).enabled?'Enabled: change → scan/repro/draft → dispatch after your approval.':'Not enabled. Build it on Connectors.','Connectors',0,DATA.role!=='owner'?'Owner-only':((DATA.flow||{}).flow||{}).enabled?'Enabled':'Off']],
  `<button class="btn primary" data-act="wake">Manual Wake</button>`)}</div>
 <div class="col">${connectors(`<div class="kv"><span>Wakes</span><b>Manual / webhook / voice</b></div><div class="kv"><span>Runs</span><b>${totals().runs}</b></div><div class="kv"><span>Usage / cap</span><b>Fly dashboard</b></div>`)}</div>
 </div>`},
@@ -2004,7 +2060,7 @@ watchlist:{state:'searching',title:'Watchlist — She knows what changed',sub:'E
 <div class="item"><b>Schedule</b><p>Tick endpoint re-checks every watched repo. No Sprite automation schedule is set yet.</p><div class="meta"><span>/api/tick</span><i>Not scheduled</i></div></div></div></div>
 </div>`},
 runs:{state:'repro',title:'Runs — Every wake, accounted for',sub:'Wake, search, reproduce, write, sleep · each phase logged',html:`<div class="grid">
-<div class="col">${automations('Run History · latest '+Math.min(6,totals().runs)+' of '+totals().runs,
+<div class="col">${automations('Run History · latest '+Math.min(30,DATA.runs.length)+' of '+totals().runs,
  (DATA.runs.length?DATA.runs.slice(0,30).map(r=>[esc(r.summary),esc(fmtTs(r.ts)),esc(r.source),0,/FAILED|exit [^0]/.test(r.summary)?'Failed':'Done'])
   :[['No runs yet','Manual Wake on Overview runs a real watch.','Idle',0,'Ready']]),
  `<button class="btn primary" data-act="run">Run Watch</button>`)}</div>
@@ -2021,7 +2077,7 @@ digest:{state:'writing',title:'Digest — Written while you slept',sub:'Clean da
 <div class="item"><p style="white-space:pre-wrap">${esc(latestThread())}</p></div>
 <div class="actions"><button class="btn" data-act="copy">Copy Thread</button></div></div></div>
 <div class="col"><div class="card"><h3>Digest Details</h3>
-<div class="kv"><span>Repo</span><b>${esc(digestRepo())}</b></div>
+<div class="kv"><span>Repo</span><b>${esc(digestRepo()||'—')}</b></div>
 <div class="kv"><span>Source</span><b>${esc(digestSource())}</b></div>
 <div class="kv"><span>Snapshot</span><b>${DATA.snapshots[0]?esc(fmtTs(DATA.snapshots[0].ts)):'—'}</b></div>
 <div class="kv"><span>Open items</span><b>${openCount(digestRepo())}</b></div>
@@ -2040,7 +2096,7 @@ artifacts:{state:'done',title:'Artifacts — Kept on her disk',sub:'Digests, dif
 <div class="kv"><span>Credentials</span><b>Owner connector off-Sprite · your token encrypted</b></div>
 <div class="kv"><span>Usage</span><b>See Fly dashboard</b></div></div>
 <div class="card"><h3>Box Archive</h3><div id="boxPanel"><p style="font-size:13.5px;color:var(--mut)">Checking Box connector…</p></div>
-<div class="actions"><button class="btn primary" data-act="boxarchive">Archive Latest to Box</button><button class="btn" data-act="boxtest">Test Box Roundtrip</button></div></div></div>
+${DATA.role==='owner'||(DATA.role==='member'&&DATA.workspace_role!=='viewer')?`<div class="actions"><button class="btn primary" data-act="boxarchive">Archive Latest to ${DATA.role==='member'?'Your ':''}Box</button><button class="btn" data-act="boxtest">Test Box Roundtrip</button></div>`:DATA.role==='member'?'<p style="font-size:13.5px;color:var(--mut)">Workspace viewers are read-only — a member/admin archives to the workspace Box.</p>':'<p style="font-size:13.5px;color:var(--mut)">Sign in and connect your own Box to archive your workspace digest.</p>'}</div></div>
 </div>`},
 connectors:{state:'done',title:'Connectors — Keys never touch the Sprite',sub:'Box and GitHub first, then the gateway catalog',html:`<div class="grid">
 <div class="col"><div class="card"><h3>Your GitHub</h3>
@@ -2053,7 +2109,7 @@ connectors:{state:'done',title:'Connectors — Keys never touch the Sprite',sub:
 <div id="workosStatus" style="margin-top:12px;font-size:13.5px">${window._me&&window._me.workos?(window._me.workos.user?'Signed in as '+esc(window._me.workos.user.email||window._me.workos.user.name)+' via WorkOS':(window._me.workos.configured?'Not signed in.':'WorkOS setup required by owner.')):'Checking WorkOS session…'}</div>
 <div id="workspacePanel" style="margin-top:16px;border-top:1px solid var(--line,#e2e6f6);padding-top:14px"><h3>Your workspace</h3><p style="font-size:13.5px;color:var(--mut)">Sign in with WorkOS and your own workspace appears here — your watchlist, your team, roles and approvals. The shared demo and owner connector stay untouched.</p></div></div></div></div>
 <div class="col"><div class="card"><h3>Connector Policy</h3>
-<div class="item"><b>Owner connector</b><p>GitHub via Fly gateway, credential held off-Sprite, mode ${esc(DATA.mode)}.</p><div class="meta"><span>Policy spriteops</span><i>Scoped</i></div></div>
+<div class="item"><b>Your connectors</b><p>Every connector below shows only your account/workspace sign-in. The owner's connectors are never shown or shared.</p><div class="meta"><span>Policy</span><i>Per-user</i></div></div>
 <div class="item"><b>Access policy</b><p>Name prefix spriteops. Every other Sprite is denied by default.</p><div class="meta"><span>Default</span><i>Deny</i></div></div>
 <div class="actions"><button class="btn" data-act="test">Test Connector</button></div></div>${flowCard()}</div>
 <div class="col"><div class="card"><h3>Connector Catalog</h3>
@@ -2064,8 +2120,9 @@ connectors:{state:'done',title:'Connectors — Keys never touch the Sprite',sub:
 <p class="conn-sub">Built in — these run inside SpriteOps and can't be connected manually.</p>
 <div id="integrations" aria-label="Built-in integrations">Loading integrations…</div></div></div>
 </div>`},
-settings:{state:'sleeping',title:'Settings — Quiet by default',sub:'Sleep to zero · Fly / System controls · Sweater when December demands',html:`<div class="grid">
-<div class="col"><div class="card"><h3>Guardrails</h3>
+settings:{state:'sleeping',title:(DATA.role==='owner'?'Admin Settings':'Your Settings'),sub:(DATA.role==='owner'?'Sethman admin controls · Fly / System · guardrails':'Your controls and connectors only · built-in security stays locked'),html:(DATA.role==='owner'?`<div class="grid">
+<div class="col"><div class="card"><h3>Admin Guardrails</h3>
+<div class="kv"><span>Admin identity</span><b>Sethman owner GitHub / verified WorkOS only</b></div>
 <div class="kv"><span>Usage / spend cap</span><b>Fly dashboard (not readable in-Sprite)</b></div>
 <div class="kv"><span>Artifacts saved</span><b>${totals().artifacts}</b></div>
 <div class="kv"><span>Runs logged</span><b>${totals().runs}</b></div>
@@ -2079,13 +2136,38 @@ settings:{state:'sleeping',title:'Settings — Quiet by default',sub:'Sleep to z
 <div class="kv"><span>Token storage</span><b>Encrypted on disk</b></div>
 <div class="kv"><span>Owner connector</span><b>Never shared</b></div>
 </div></div>
-</div>`}
+</div>`:`<div class="grid">
+<div class="col"><div class="card"><h3>Your Preferences</h3>
+<div class="kv"><span>Signed in as</span><b>${esc((window._me&&window._me.user)||(window._me&&window._me.workos&&window._me.workos.user&&(window._me.workos.user.email||window._me.workos.user.name))||'Not signed in')}</b></div>
+<div class="kv"><span>Your watchlist</span><b>${DATA.watchlist.length} repo(s)</b></div>
+<div class="kv"><span>Your connectors</span><b>Only your sign-ins are shown</b></div>
+<div class="togglerow"><span>Pause here after 10 min idle (this browser only)</span><button class="switch on" id="sleepZeroSwitch" data-act="sleepzero" aria-label="Pause here after idle"></button></div>
+<p style="font-size:13px;color:var(--mut)">Sleeping the shared Sprite is owner-only — it stays up for everyone. Pause Here only pauses this browser.</p>
+<div class="actions"><button class="btn primary" data-act="sleepnow">Pause Here</button><button class="btn" data-act="connectorspage">Manage your connectors</button></div>
+<div id="wsSwitcherSettings" style="margin-top:14px"></div>
+</div></div>
+<div class="col">${DATA.role==='member'?hackCard():''}</div>
+<div class="col"><div class="card"><h3>Built-in Security</h3>
+<div class="kv"><span>Admin controls</span><b>Locked · Sethman only</b></div>
+<div class="kv"><span>Owner connectors</span><b>Never shown or shared</b></div>
+<div class="kv"><span>Other users' data</span><b>Not visible to you</b></div>
+<div class="kv"><span>Outbound sends</span><b>Approval first</b></div>
+<div class="kv"><span>Spend</span><b>Free only · approval first</b></div>
+</div></div>
+<div class="col"><div class="card"><h3>Session &amp; Privacy</h3>
+<div class="kv"><span>GitHub session</span><b>Yours only, 30-day cap</b></div>
+<div class="kv"><span>Token storage</span><b>Encrypted on disk</b></div>
+<div class="kv"><span>Chat cache</span><b>Cleared when identity changes</b></div>
+</div></div>
+</div>`)}
 }}
 const app=document.getElementById('app');
 function setState(name){
+ if(name!=='sleeping')localPaused=false;
  document.body.dataset.state=name;const st=STATES[name];
- document.getElementById('navState').textContent=st.label;
- document.getElementById('stripState').textContent=st.strip;
+ const _pausedHere=name==='sleeping'&&localPaused&&!isOwnerUi();
+ document.getElementById('navState').textContent=_pausedHere?'Paused here':st.label;
+ document.getElementById('stripState').textContent=_pausedHere?'● Paused in this browser · shared Sprite stays up':st.strip;
  document.getElementById('stripImg').src=st.img;
  const cm=document.getElementById('chatMascotImg');if(cm)cm.src=st.img;
  if(document.body.classList.contains('chat-max'))syncChatStatus();
@@ -2095,36 +2177,42 @@ function setState(name){
  vid.ontimeupdate=()=>{if(segEnd&&vid.currentTime>=segEnd){if(segLoop)vid.currentTime=segStart;else{vid.pause();segEnd=null}}};
 }
 function seq(steps){timers.forEach(clearTimeout);timers=[];steps.forEach(([n,t])=>timers.push(setTimeout(()=>setState(n),t)))}
-async function loadState(){try{const r=await fetch('/api/state');if(!r.ok)throw new Error(r.status);DATA=await r.json();DATA._stale=false}catch(e){DATA._stale=true}}
-async function pollPhase(stop){while(!stop.done){try{const ph=await (await fetch('/api/phase')).json();if(STATES[ph.name])setState(ph.name)}catch(e){}await new Promise(r=>setTimeout(r,450))}}
+async function fetchRetry(url,opts){let last;for(let i=0;i<3;i++){try{const r=await fetch(url,opts);if(r.status>=500&&i<2){await new Promise(x=>setTimeout(x,700*(i+1)));continue}return r}catch(e){last=e;await new Promise(x=>setTimeout(x,700*(i+1)))}}throw last}
+async function loadState(retry){const ep=_identityEpoch;try{const r=await fetchRetry(wsQs('/api/state'),{cache:'no-store'});const d=await r.json().catch(()=>({}));
+ if(!r.ok){if(!retry&&d.code==='workspace_not_member'&&selectedWorkspaceId()){setSelectedWorkspaceId('');window._ws=null;return loadState(true)}throw new Error(d.error||r.status)}
+ if(ep!==_identityEpoch)return;DATA=d;DATA._stale=false;
+ if(d.workspace_id&&!localStorage.spriteopsWorkspaceId)setSelectedWorkspaceId(d.workspace_id);
+}catch(e){if(ep===_identityEpoch)DATA._stale=true}}
+async function pollPhase(stop){while(!stop.done){try{const ph=await (await fetch(wsQs('/api/phase'))).json();if(STATES[ph.name])setState(ph.name)}catch(e){}await new Promise(r=>setTimeout(r,450))}}
 async function backend(path,body,label){const stop={done:false};clearTimeout(awakeTimer);setState('waking');pollPhase(stop);
  showStatus((label||'Working')+' — waking her up…','working');
  document.querySelectorAll('[data-act]').forEach(b=>b.disabled=true);
- try{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});const d=await r.json();stop.done=true;
+ try{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(wsBody(body||{}))});const d=await r.json();stop.done=true;
   if(!r.ok)throw new Error(d.error||r.status);await loadState();route();setState('done');
-  showStatus((label||'Done')+' — success. '+(d.repo?d.repo+' checked. ':'')+(d.diff?Object.values(d.diff).reduce((a,x)=>a+x.length,0)+' issue/PR change(s), artifact saved.':''),'success',{major:true});
+  showStatus((label||'Done')+' — success. '+(d.repo?d.repo+' checked. ':'')+(d.diff?Object.values(d.diff).reduce((a,x)=>a+x.length,0)+' issue/PR change(s)'+(d.scope==='workspace'||d.digest_saved?', digest saved in your workspace.':d.artifact?', artifact saved.':'.'):d.artifact?'Artifact saved.':''),'success',{major:true});
   setTimeout(()=>{if(document.body.dataset.state==='done')setState('awake')},4000);stayAwake();return d}
  catch(e){stop.done=true;setState('error');showStatus((label||'Action')+' — failed: '+e.message,'failure',{major:true});throw e}
  finally{document.querySelectorAll('[data-act]').forEach(b=>b.disabled=false)}}
 function bindActs(root){root.querySelectorAll('[data-act]').forEach(el=>el.onclick=async()=>{
  const act=el.dataset.act;const label=(el.textContent||act).trim()||act;
- if(!['wake','run','scan','write','repro','sweater'].includes(act))showStatus(label+' — working…','working');
+ lastStatusMsg='';if(!['wake','run','scan','write','repro','sweater','connectorspage'].includes(act))showStatus(label+' — working…','working');
  if(act==='sweater'){document.body.classList.toggle('sweater-on');localStorage.spriteopsSweater=document.body.classList.contains('sweater-on')?'1':'';syncSweater();showStatus('Sweater Mode '+(document.body.classList.contains('sweater-on')?'on — peak knit':'off — clean design')+'.','success')}
- else if(act==='sleepzero'){const on=localStorage.spriteopsSleepZero==='0';localStorage.spriteopsSleepZero=on?'1':'0';el.classList.toggle('on',on);if(on)stayAwake();else clearTimeout(awakeTimer);showStatus('Sleep to zero '+(on?'on — she sleeps after 10 min awake':'off — she stays awake')+'.','success')}
+ else if(act==='sleepzero'){const on=localStorage.spriteopsSleepZero==='0';localStorage.spriteopsSleepZero=on?'1':'0';el.classList.toggle('on',on);if(on)stayAwake();else clearTimeout(awakeTimer);showStatus(isOwnerUi()?('Sleep to zero '+(on?'on — she sleeps after 10 min awake':'off — she stays awake')+'.'):('Pause-here timer '+(on?'on — this browser pauses after 10 min idle; the shared Sprite stays up':'off — this browser stays awake')+'.'),'success')}
  else if(act==='sleepnow'){goSleepNow();return;clearTimeout(awakeTimer);try{await fetch('/api/sleep',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});await loadState();route();setState('sleeping');showStatus('Sleep Now — success. She is sleeping, idle cost zero.','success')}catch(e){setState('error');showStatus('Sleep Now — failed: '+e.message,'failure')}}
- else if(act==='copy'){try{await navigator.clipboard.writeText(latestThread());el.textContent='Copied ✓';setState('awake');stayAwake();showStatus('Copy Thread — success. Draft thread is on your clipboard.','success')}catch(e){setState('error');showStatus('Copy Thread — failed. Clipboard blocked by browser.','failure')}}
- else if(act==='open'){showStatus('Open Latest — showing latest digest.','success');goTo('digest')}
- else if(act==='add'){const inp=document.getElementById('repoInput');const r=(inp&&inp.value||'').trim();setSelectedRepo(r);if(!/^[\w.-]+\/[\w.-]+$/.test(r)){const _lbl=el.textContent;el.textContent='Use owner/name';setTimeout(()=>{el.textContent=_lbl},2500);setState('error');showStatus('Add Repo — failed. Use owner/name, like CrypJoHub/aegis-stream.','failure');return}setState('searching');try{const res=await fetch('/api/watchlist',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({repo:r})});const d=await res.json().catch(()=>({}));if(!res.ok)throw new Error(d.error||('server rejected it ('+res.status+')'));await loadState();route();setState('awake');stayAwake();showStatus('Add Repo — success. '+r+' is now watched.','success',{major:true})}catch(e){setState('error');showStatus('Add Repo — failed: '+e.message,'failure',{major:true})}}
- else if(act==='test'){setState('searching');try{const h=await (await fetch('/health')).json();DATA.mode=h.mode;await loadState();route();setState(h.mode==='sprites-connector'?'awake':'error');stayAwake();showStatus('Test Connector — '+(h.mode==='sprites-connector'?'success. GitHub connector live.':'result: mode is '+h.mode+'.'),h.mode==='sprites-connector'?'success':'failure')}catch(e){setState('error');showStatus('Test Connector — failed: '+e.message,'failure')}}
- else if(act==='connect'){showStatus('Connect GitHub — taking you to GitHub sign-in…','working');setTimeout(()=>{location.href='/auth/github'},450)}
+ else if(act==='copy'){const _t=latestThread();if(!_t||_t.startsWith('Draft thread appears')){showStatus('Copy Thread — no draft thread yet. Run a watch first.','failure');return}try{await navigator.clipboard.writeText(_t);el.textContent='Copied ✓';setState('awake');stayAwake();showStatus('Copy Thread — success. Draft thread is on your clipboard.','success')}catch(e){setState('error');showStatus('Copy Thread — failed. Clipboard blocked by browser.','failure')}}
+ else if(act==='open'){const _has=DATA.snapshots.length||DATA.artifacts.some(x=>x.kind==='digest');showStatus(_has?'Open Latest — showing latest digest.':'Open Latest — no digest yet. Watch a repo first.',_has?'success':'failure');goTo('digest')}
+ else if(act==='add'){const inp=document.getElementById('repoInput');const sel=document.getElementById('repoSelect');const r=parseRepo(inp&&inp.value)||parseRepo(sel&&sel.value)||parseRepo(sel&&sel.selectedOptions&&sel.selectedOptions[0]&&sel.selectedOptions[0].textContent);if(inp&&r)inp.value=r;setSelectedRepo(r);if(!/^[\w.-]+\/[\w.-]+$/.test(r)){const _lbl=el.textContent;el.textContent='Use owner/name';setTimeout(()=>{el.textContent=_lbl},2500);setState('error');showStatus('Add Repo — failed. Use owner/name, like CrypJoHub/aegis-stream.','failure');return}setState('searching');try{const res=await fetch('/api/watchlist',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(wsBody({repo:r}))});const d=await res.json().catch(()=>({}));if(!res.ok)throw new Error(d.error||('server rejected it ('+res.status+')'));await loadState();route();setState('awake');stayAwake();showStatus('Add Repo — success. '+r+' is now watched.','success',{major:true})}catch(e){setState('error');showStatus('Add Repo — failed: '+e.message,'failure',{major:true})}}
+ else if(act==='test'){setState('searching');try{const h=await (await fetch(wsQs('/health'))).json();DATA.mode=h.mode;await loadState();route();const ok=h.mode==='sprites-connector'||h.mode==='own-github';setState(ok?'awake':'error');stayAwake();showStatus('Test Connector — '+(h.mode==='own-github'?'success. Your own GitHub is connected and live for this workspace.':h.mode==='sprites-connector'?'success. GitHub connector live.':'not connected yet (mode is '+h.mode+'). Connect your own GitHub, then test again.'),ok?'success':'failure')}catch(e){setState('error');showStatus('Test Connector — failed: '+e.message,'failure')}}
+ else if(act==='connectorspage'){goTo('connectors');showStatus('Manage your connectors — your own sign-in status per connector.','success')}
+ else if(act==='connect'){showStatus('Connect GitHub — taking you to GitHub sign-in…','working');setTimeout(()=>{location.href=authUrl('/auth/github')},450)}
  else if(act==='workos'){showStatus('Sign in with WorkOS — taking you to AuthKit…','working');setTimeout(()=>{location.href='/auth/workos'},450)}
- else if(act==='workoslogout'){try{const r=await fetch('/api/workos/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const d=await r.json();if(!r.ok||d.error)throw new Error(d.error||r.status);if(window._me&&window._me.workos)window._me.workos.user=null;await loadConnectors();showStatus('WorkOS sign out — success.','success',{major:true});if(d.logout_url)setTimeout(()=>{location.href=d.logout_url},600)}catch(e){showStatus('WorkOS sign out — failed: '+e.message,'failure',{major:true})}}
- else if(act==='disconnect'){try{const r=await fetch('/api/disconnect',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const d=await r.json();if(!r.ok||d.error)throw new Error(d.error||r.status);window._me={user:null,oauth_configured:true};await loadConnectors();setState('awake');showStatus('Disconnect — '+(d.disconnected?'success. Your token is deleted.':'you were not connected.'),'success',{major:true})}catch(e){setState('error');showStatus('Disconnect — failed: '+e.message,'failure',{major:true})}}
+ else if(act==='workoslogout'){try{const r=await fetch('/api/workos/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const d=await r.json();if(!r.ok||d.error)throw new Error(d.error||r.status);setSelectedWorkspaceId('');clearIdentityState();await loadState();route();await loadConnectors();loadBox();showStatus('WorkOS sign out — success.','success',{major:true});if(d.logout_url)setTimeout(()=>{location.href=d.logout_url},600)}catch(e){showStatus('WorkOS sign out — failed: '+e.message,'failure',{major:true})}}
+ else if(act==='disconnect'){try{const r=await fetch('/api/disconnect',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(wsBody({provider:'github'}))});const d=await r.json();if(!r.ok||d.error)throw new Error(d.error||r.status);clearIdentityState();await loadMe();await loadState();route();await loadConnectors();loadBox();setState('awake');showStatus('Disconnect — '+(d.disconnected?'success. Your session and workspace-bound token are deleted.':'you were not connected.'),'success',{major:true})}catch(e){setState('error');showStatus('Disconnect — failed: '+e.message,'failure',{major:true})}}
  else if(act==='flowsave'){const steps={};document.querySelectorAll('[data-flow-step]').forEach(c=>steps[c.dataset.flowStep]=c.checked);
   const destinations=[...document.querySelectorAll('[data-flow-dest]:checked')].map(c=>({id:c.dataset.flowDest,
    target:(document.querySelector(`[data-flow-target="${c.dataset.flowDest}"]`)||{}).value||''}));
   try{const r=await fetch('/api/flow',{method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({repo:repo(),enabled:document.getElementById('flowEnabled').checked,steps,destinations})});
+   body:JSON.stringify(wsBody({repo:repo(),enabled:document.getElementById('flowEnabled').checked,steps,destinations}))});
    const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);
    await loadState();route();setState('awake');stayAwake();
    showStatus('Flow saved — '+(d.flow.enabled?'enabled':'disabled')+', '+destinations.length+' destination(s). Sends still need approval.','success',{major:true})}
@@ -2132,24 +2220,26 @@ function bindActs(root){root.querySelectorAll('[data-act]').forEach(el=>el.oncli
  else if(act==='flowrun'){await backend('/api/flow/run',{repo:repo()},'Run Flow').catch(()=>{})}
  else if(act==='approve'||act==='reject'){const id=+el.dataset.id;
   try{const r=await fetch('/api/dispatch/decide',{method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({id,approve:act==='approve'})});const d=await r.json();
+   body:JSON.stringify(wsBody({id,approve:act==='approve'}))});const d=await r.json();
    if(!r.ok||d.error)throw new Error(d.error||r.status);
    await loadState();route();
    showStatus('Dispatch #'+id+' — '+d.status+(d.result?': '+String(d.result).slice(0,140):''),
     d.status==='failed'?'failure':'success',{major:true});setState(d.status==='failed'?'error':'awake');stayAwake()}
   catch(e){setState('error');showStatus('Dispatch — failed: '+e.message,'failure',{major:true})}}
- else if(act==='boxarchive'||act==='boxtest'){try{const r=await fetch('/api/box',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:act==='boxtest'?'test':'archive'})});const d=await r.json();if(!r.ok||d.error)throw new Error(d.error||r.status);await loadBox();showStatus(act==='boxtest'?('Box roundtrip — uploaded, listed='+d.listed+', download matches='+d.download_matches+'.'):('Archived to Box — '+d.name+' ('+d.size+' bytes).'),'success',{major:true})}catch(e){showStatus('Box — failed: '+e.message,'failure',{major:true})}}
+ else if(act==='boxarchive'||act==='boxtest'){try{const r=await fetch('/api/box',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(wsBody({action:act==='boxtest'?'test':'archive'}))});const d=await r.json();if(!r.ok||d.error)throw new Error(d.error||r.status);await loadState();route();await loadBox();showStatus(act==='boxtest'?('Box roundtrip — uploaded, listed='+d.listed+', download matches='+d.download_matches+'.'):('Archived to Box — '+d.name+' ('+d.size+' bytes).'),'success',{major:true})}catch(e){showStatus('Box — failed: '+e.message,'failure',{major:true})}}
  else if(act==='repro')await backend('/api/repro',{name:'smoke',script:"print('spriteops repro ok')"},'Run Repro').catch(()=>{});
- else if(['wake','run','scan','write'].includes(act)){const inp=document.getElementById('repoInput');const target=(inp&&inp.value.trim())||repo();setSelectedRepo(target);await backend('/api/watch',{repo:target,source:'manual'},label).catch(()=>{})}
+ else if(['wake','run','scan','write'].includes(act)){const inp=document.getElementById('repoInput');const sel=document.getElementById('repoSelect');const target=act==='write'?digestRepo():(parseRepo(inp&&inp.value)||parseRepo(sel&&sel.value)||parseRepo(sel&&sel.selectedOptions&&sel.selectedOptions[0]&&sel.selectedOptions[0].textContent)||repo());if(inp&&target)inp.value=target;
+  if(!/^[\w.-]+\/[\w.-]+$/.test(target)){setState('error');showStatus(label+' — no repo yet. Add one on Watchlist as owner/name first, then regenerate.','failure',{major:true});goTo('watchlist');return}
+  setSelectedRepo(target);await backend('/api/watch',{repo:target,source:'manual'},label).catch(()=>{})}
 })}
 async function loadBox(){const p=document.getElementById('boxPanel');
- try{const d=await (await fetch('/api/box')).json();window._box=d;syncConnectorHeadStats();if(!p)return;
-  if(!d.connected){p.innerHTML='<p style="font-size:13.5px;color:var(--mut)">Box connector not granted to this Sprite yet.</p>';return}
+ const ep=_identityEpoch;try{const d=await (await fetch(wsQs('/api/box'),{cache:'no-store'})).json();if(ep!==_identityEpoch)return;window._box=d;syncConnectorHeadStats();if(!p)return;
+  if(!d.connected){p.innerHTML='<p style="font-size:13.5px;color:var(--mut)">'+esc(d.note||'Your Box is not connected.')+'</p>';return}
   const last=(d.archived||[])[0];
   p.innerHTML='<div class="kv"><span>Connector</span><b>Box connected · '+esc(d.account||'Box')+'</b></div>'
    +'<div class="kv"><span>Folder</span><b>'+esc(d.folder||'SpriteOps Archive')+' · '+(d.file_count??'—')+' file(s)</b></div>'
-   +'<div class="kv"><span>Token</span><b>Held by Fly gateway · never on Sprite</b></div>'
-   +(last?'<div class="kv"><span>Last archived</span><b>'+esc(last.name)+' · '+last.size+' B</b></div>':'<div class="kv"><span>Last archived</span><b>Reports and drafts archive automatically</b></div>')
+   +'<div class="kv"><span>Token</span><b>'+esc(d.scope==='owner'?'Held by Fly gateway · never on Sprite':'Your encrypted Box token · this workspace only')+'</b></div>'
+   +(last?'<div class="kv"><span>Last archived</span><b>'+esc(last.name)+' · '+last.size+' B</b></div>':d.scope==='owner'?'<div class="kv"><span>Last archived</span><b>Reports and drafts archive automatically</b></div>':'<div class="kv"><span>Last archived</span><b>Archive Latest puts your workspace digest in your Box</b></div>')
    +((d.files||[]).length?'<div style="margin-top:10px;font-size:13px;color:var(--mut)">'+d.files.slice(0,5).map(f=>esc(f.name)).join('<br>')+'</div>':'');
  }catch(e){if(p)p.innerHTML='<p style="font-size:13.5px;color:var(--mut)">Box status unavailable: '+esc(e.message)+'</p>'}}
 function syncSweater(){const on=document.body.classList.contains('sweater-on');
@@ -2238,7 +2328,7 @@ async function speakNatural(text,onWord,onDone,isCurrent){
  try{
   const ctl=new AbortController();const tmo=setTimeout(()=>ctl.abort(),9000);
   const r=await fetch('/api/tts',{method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({text,voice:currentVoiceId()}),signal:ctl.signal}).finally(()=>clearTimeout(tmo));
+   body:JSON.stringify(wsBody({text,voice:currentVoiceId()})),signal:ctl.signal}).finally(()=>clearTimeout(tmo));
   if(!r.ok)throw new Error('tts '+r.status);
   const blob=await r.blob();if(!isCurrent())return;
   serverAudioUrl=URL.createObjectURL(blob);
@@ -2270,6 +2360,7 @@ async function speakNatural(text,onWord,onDone,isCurrent){
 
 function speakReport(msg){
  if(!voiceOn)return;
+ if(window._me&&window._me.role==='anonymous')return; // TTS is member-gated; don't 401-spam
  const seq=++reportSeq;
  const words=msg.match(/\S+\s*/g)||[msg];let shown=0;
  const box=document.getElementById('statusText');box.textContent=msg;
@@ -2308,7 +2399,7 @@ function route(){
  app.innerHTML=`<div class="view on">${v.html}</div>`;
  window.scrollTo(0,0);const ph=DATA.phase&&DATA.phase.name;
  const cur=document.body.dataset.state;setState(['speaking','listening'].includes(cur)?cur:(ph&&STATES[ph]?ph:v.state));bindActs(app);consolidate(name);bindActs(app);syncSweater();syncStrip();loadBox();
- loadRepos();loadConnectors();loadSandboxes();if(name==='settings'){bindFly(app);loadFly()}if(document.body.classList.contains('chat-max'))renderMaxLogs();
+ loadRepos();loadConnectors();loadSandboxes();if(name==='settings')loadWorkspace();if(name==='settings'&&DATA.role==='owner'){bindFly(app);loadFly()}if(document.body.classList.contains('chat-max'))renderMaxLogs();
  const hf=document.getElementById('hackForm');
  if(hf){hf.onsubmit=e=>{e.preventDefault();saveHack()};
   hf.querySelectorAll('[data-hack-check]');document.querySelectorAll('[data-hack-check]').forEach(c=>c.onchange=()=>saveHack())}
@@ -2320,13 +2411,18 @@ function route(){
 /* --- maximized chat: thread, □/✕, live log tracking --- */
 let chatData=[];try{chatData=JSON.parse(sessionStorage.spriteopsChat||'[]')}catch(e){chatData=[]}
 let chatPending=null;
-function saveChat(){try{sessionStorage.spriteopsChat=JSON.stringify(chatData.slice(-16))}catch(e){}}
+const TRANSIENT_CHAT_RE=/ask is rate-limited\. try again in|checking (your )?live state…|i could not reach my backend:|that timed out and did not finish\. ask me again/i;
+function cleanChatData(a){return (Array.isArray(a)?a:[]).filter(m=>m&&m.text&&!(m.role!=='user'&&TRANSIENT_CHAT_RE.test(m.text))).slice(-16)}
+chatData=cleanChatData(chatData);
+function saveChat(){chatData=cleanChatData(chatData);try{sessionStorage.spriteopsChat=JSON.stringify(chatData)}catch(e){}}
+saveChat();
 function chatBubble(role,text,label,working){
  const d=document.createElement('div');d.className='chat-msg '+(role==='user'?'me':'her');
  const sp=document.createElement('span');sp.className='msg-text'+(working?' live':'');sp.textContent=text;d.appendChild(sp);
  const sm=document.createElement('small');sm.textContent=label||(role==='user'?'You':'SpriteOps');d.appendChild(sm);return d}
 function renderChat(){
  const box=document.getElementById('chatThread');if(!box)return;
+ box.classList.toggle('has-chat',!!(chatData.length||chatPending));
  const nearBottom=box.scrollHeight-box.scrollTop-box.clientHeight<140;
  box.innerHTML='';
  if(!chatData.length&&!chatPending)
@@ -2336,10 +2432,21 @@ function renderChat(){
   const b=chatBubble(m.role,m.text,m.role==='user'?'You':'SpriteOps');
   if(lastAssistant)b.dataset.lastAssistant='1';box.appendChild(b)});
  if(chatPending){
-  box.appendChild(chatBubble('user',chatPending.user,'You'));
+  const lastM=chatData[chatData.length-1];
+  if(!(lastM&&lastM.role==='user'&&lastM.text===chatPending.user))
+   box.appendChild(chatBubble('user',chatPending.user,'You'));
   const b=chatBubble('assistant',chatPending.assistant,'SpriteOps · '+(chatPending.working?'working':'done'),chatPending.working);
   b.dataset.lastAssistant='1';box.appendChild(b)}
- if(nearBottom||document.body.classList.contains('chat-max'))box.scrollTop=box.scrollHeight}
+ if(nearBottom||document.body.classList.contains('chat-max'))box.scrollTop=box.scrollHeight;
+ /* Compact card: preserve only the latest answer (or pending state),
+    never the full thread. Expanded chat shows every bubble above. */
+ const va=document.getElementById('voiceAnswer');
+ if(va&&!document.body.classList.contains('chat-max')){
+  if(chatPending){va.style.display='block';
+   if(!va.textContent||va.textContent==='…')va.textContent='Checking live state…'}
+  else{const last=[...chatData].reverse().find(m=>m.role!=='user');
+   if(last){va.style.display='block';if(va.textContent!==last.text)va.textContent=last.text}
+   else{va.textContent='';va.style.display='none'}}}}
 function syncChatStatus(){
  const ph=DATA.phase||{};const label=(STATES[document.body.dataset.state]||{}).label||ph.name||'Awake';
  const detail=ph.detail&&ph.detail!=='Idle'?ph.detail:label;
@@ -2429,11 +2536,20 @@ const SLEEP_RE=/\b(sleep now|go to sleep|go sleep|rest now|shut up|be quiet|quie
 function stopSpeech(){replySeq++;reportSeq++;clearInterval(replyTimer);replyTimer=null;stopServerAudio();
  if('speechSynthesis' in window)speechSynthesis.cancel();currentSpoken='';speechEndedAt=Date.now()}
 async function goSleepNow(){stopSpeech();clearTimeout(awakeTimer);pendingHeard=null;
- const box=document.getElementById('voiceAnswer');box.style.display='block';box.textContent='Sleeping now.';
+ const box=document.getElementById('voiceAnswer');box.style.display='block';
+ if(!isOwnerUi()){
+  /* Member sleep is honest local pause only: no /api/sleep call,
+     no fake server-sleeping phase. Shared Sprite stays up. */
+  const msg='Paused here in your browser. The shared Sprite stays up for everyone — sleeping it is owner-only. Talk to me when you need me.';
+  box.textContent=msg;
+  chatPending=null;chatData.push({role:'assistant',text:msg});chatData=chatData.slice(-16);saveChat();renderChat();
+  localPaused=true;setState('sleeping');
+  showStatus('Paused here. The shared Sprite stays up for everyone.','success',{silent:true});return}
+ box.textContent='Sleeping now.';
  chatPending=null;chatData.push({role:'assistant',text:'Sleeping now.'});chatData=chatData.slice(-16);saveChat();renderChat();
  if(DATA.phase)DATA.phase={...DATA.phase,name:'sleeping',detail:'Idle'};
  setState('sleeping');
- try{await fetch('/api/sleep',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})}catch(e){}
+ try{await fetch('/api/sleep',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(wsBody({}))})}catch(e){}
  await loadState();if(DATA.phase)DATA.phase={...DATA.phase,name:'sleeping',detail:'Idle'};
  const y=window.scrollY;route();window.scrollTo(0,y);setState('sleeping');
  showStatus('Sleeping now. Say hey when you need her.','success',{silent:true})}
@@ -2483,9 +2599,12 @@ async function executeActions(actions){
    if(inp){inp.value=a.value||'';inp.dispatchEvent(new Event('input'))}}
   else if(a.type==='flow_run'){try{await backend('/api/flow/run',{repo:a.repo||repo()},'Run Flow')}catch(e){}}
   else if(a.type==='copy_thread'){try{await navigator.clipboard.writeText(latestThread())}catch(e){}}
-  else if(a.type==='test_connector'){try{const hh=await (await fetch('/health')).json();DATA.mode=hh.mode}catch(e){}}
-  else if(a.type==='connect'){setTimeout(()=>{location.href='/auth/github'},2400)}
-  else if(a.type==='sleep'){await goSleepNow();return}
+  else if(a.type==='test_connector'){try{const hh=await (await fetch(wsQs('/health'))).json();DATA.mode=hh.mode;
+    const ok=hh.mode==='own-github'||hh.mode==='sprites-connector';
+    showStatus('Test Connector — '+(hh.mode==='own-github'?'success. Your own GitHub is connected and live for this workspace.':hh.mode==='sprites-connector'?'success. GitHub connector live.':'not connected yet (mode is '+hh.mode+').'),ok?'success':'failure')}catch(e){showStatus('Test Connector — failed: '+e.message,'failure')}}
+  else if(a.type==='connect'){setTimeout(()=>{location.href=authUrl('/auth/github')},2400)}
+  else if(a.type==='disconnect'){clearIdentityState();await loadMe();await loadState();route();await loadConnectors();loadBox()}
+  else if(a.type==='sleep'||a.type==='sleep_local'){await goSleepNow();return}
  }}
 function presentAnywhere(text){clearTimeout(statusTimer);document.getElementById('statusToast').className='';
  const view=currentView();
@@ -2497,6 +2616,7 @@ function presentAnywhere(text){clearTimeout(statusTimer);document.getElementById
  else document.getElementById('statusText').textContent=text;
  const box=document.getElementById('voiceAnswer');box.style.display='block';box.textContent=text}
 
+let askInFlight=false,askSeq=0;
 async function ask(q,opts){opts=opts||{};const typed=!q;
  q=correctTranscript((q||document.getElementById('voiceInput').value).trim());
  if(typed)document.getElementById('voiceInput').value=''; // captured once, never re-asked
@@ -2511,31 +2631,53 @@ async function ask(q,opts){opts=opts||{};const typed=!q;
  if(opts.confidence!=null&&opts.confidence<0.45&&!CMD_WORDS.test(q)){
   pendingHeard=q;await wakeVisibly();box.style.display='block';
   presentAnywhere('I heard "'+q+'" but I am not sure. Say yes if that is right, or repeat it.');return}
- await wakeVisibly();
- box.style.display='block';box.textContent='…';setState('searching');showStatus('Ask — she is checking live state…','working');
+ const myAskSeq=++askSeq; // a new question supersedes any stuck poll; old loop abandons below
+ askInFlight=true;
+ chatData=cleanChatData(chatData);
+ const hist=chatData.slice(-16); // history sent to backend: prior turns only
+ // Question bubble + history NOW, before any wake/network delay, so a
+ // cleared input never looks like the question vanished.
+ chatData=[...hist,{role:'user',text:q}].slice(-16);saveChat();
  chatPending={user:q,assistant:'Checking live state…',working:true};renderChat();renderMaxLogs();
+ const _st=document.getElementById('statusToast');if(_st){_st.className='';const _sx=document.getElementById('statusText');if(_sx)_sx.textContent=''}
+ lastStatusMsg=''; // working status below must show even if identical to last ask
+ box.style.display='block';box.textContent='…';setState('searching');showStatus('Ask — she is checking live state…','working');
+ await wakeVisibly();if(myAskSeq!==askSeq)return;
  if(DATA.phase)DATA.phase={...DATA.phase,name:'searching',detail:'Checking live state'};
- const hist=JSON.parse(sessionStorage.spriteopsChat||'[]');
  const stop={done:false};pollPhase(stop);
- try{const ctl=new AbortController();const tmo=setTimeout(()=>ctl.abort(),90000);
-  const resp=await fetch('/api/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q,history:hist,confidence:opts.confidence==null?null:opts.confidence}),signal:ctl.signal}).finally(()=>{clearTimeout(tmo);stop.done=true});
-  const d=await resp.json();
-  if(!resp.ok||!d.answer)throw new Error(d.error||('ask '+resp.status));
+ try{let started=null;const askKey=(crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random());
+  for(let attempt=0;attempt<4&&!started;attempt++){try{
+   const start=await fetch('/api/ask/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(wsBody({question:q,history:hist,idempotency_key:askKey,confidence:opts.confidence==null?null:opts.confidence}))});
+   const sj=await start.json();if(!start.ok||!sj.id)throw new Error(sj.error||('ask '+start.status));started=sj;
+  }catch(e){if(attempt===3)throw e;await new Promise(r=>setTimeout(r,2000))}}
+  let d=null;const deadline=Date.now()+360000;
+  while(Date.now()<deadline){if(myAskSeq!==askSeq)return;await new Promise(r=>setTimeout(r,1500));if(myAskSeq!==askSeq)return;
+   let job=null;
+   for(let attempt=0;attempt<4&&!job;attempt++){try{
+    const jr=await fetch(wsQs('/api/ask/job?id='+encodeURIComponent(started.id)+'&poll='+encodeURIComponent(started.poll_token||'')+'&_='+Date.now()),{cache:'no-store',headers:{'Cache-Control':'no-cache'}});
+    const jj=await jr.json();if(!jr.ok)throw new Error(jj.error||('ask job '+jr.status));job=jj;
+   }catch(e){if(attempt===3)throw e;await new Promise(r=>setTimeout(r,1500))}}
+   if(job.status==='done'){d=job.result;break}
+   if(job.status==='error')throw new Error(job.error||'ask failed');
+   showStatus('Ask — '+(job.status==='queued'?'queued behind another question':'she is checking live state')+'…','working')}
+  stop.done=true;if(myAskSeq!==askSeq)return;
+  if(!d)throw new Error('That timed out and did not finish. Ask me again.');
+  if(!d.answer)throw new Error(d.error||'ask returned no answer');
   hist.push({role:'user',text:q},{role:'assistant',text:d.answer});
   sessionStorage.spriteopsChat=JSON.stringify(hist.slice(-16));
   chatData=hist.slice(-16);chatPending=null;renderChat();
-  if(d.action==='sleep'||(d.actions||[]).some(a=>a.type==='sleep')){await goSleepNow();return}
+  if(d.action==='sleep'||d.action==='sleep_local'||(d.actions||[]).some(a=>a.type==='sleep'||a.type==='sleep_local')){askInFlight=false;await goSleepNow();return}
   // Respond FIRST. State/repos/connectors refresh must not delay her reply.
-  presentAnywhere(d.answer);
+  presentAnywhere(d.answer);showStatus('Ask — answered.','success');
   executeActions(d.actions&&d.actions.length?d.actions:
    (d.action==='sweater'?[{type:'sweater',on:null}]:d.action==='connect'?[{type:'connect'}]:[]))
    .then(async()=>{await loadState();if(d.phase)DATA.phase=d.phase;
     const y=window.scrollY;route();window.scrollTo(0,y);
     const b=document.getElementById('voiceAnswer');b.style.display='block';
     if(!activeReply||b.textContent!==activeReply)b.textContent=d.answer;
-    loadRepos();loadConnectors();if(document.body.classList.contains('chat-max'))renderMaxLogs()}).catch(()=>{})}
- catch(e){stop.done=true;const msg=e.name==='AbortError'?'That timed out and did not finish. Ask me again — drafts and status complete immediately.':'I could not reach my backend: '+e.message;
-  if(chatPending){chatPending.assistant=msg;chatPending.working=false;renderChat()}
+    loadRepos();loadConnectors();if(document.body.classList.contains('chat-max'))renderMaxLogs()}).catch(()=>{});askInFlight=false}
+ catch(e){stop.done=true;if(myAskSeq!==askSeq)return;askInFlight=false;const msg=e.name==='AbortError'?'That timed out and did not finish. Ask me again — drafts and status complete immediately.':'I could not reach my backend: '+e.message;
+  chatData=cleanChatData([...hist,{role:'user',text:q}]);saveChat();chatPending=null;renderChat();renderMaxLogs();
   box.style.display='block';box.textContent=msg;setState('error');showStatus('Ask — failed: '+msg,'failure')}}
 document.getElementById('askBtn').onclick=()=>ask();
 document.getElementById('kiteBtn').onclick=()=>ask();
@@ -2613,7 +2755,7 @@ function startListening(){
   const norm=t.toLowerCase().replace(/[^a-z0-9 ]/g,'').trim();
   const wake=/\b(hey|hi|hello)\b/.test(norm);if(wake)window.__lastWakeAt=Date.now();
   if(!wake&&norm===lastTranscript&&Date.now()-lastTranscriptAt<20000){showHeard('');return} // dedupe repeats (hey always wakes)
-  const hist=JSON.parse(sessionStorage.spriteopsChat||'[]');
+  const hist=chatData.slice(-16);
   const lastAnswer=(hist.filter(h=>h.role==='assistant').pop()||{}).text||'';
   if(lastAnswer&&lastAnswer.toLowerCase().includes(norm.slice(0,40))){showHeard('');return} // her own words
   if(!wake&&Date.now()-lastAskAt<5000&&Date.now()-(window.__lastWakeAt||0)>15000){showHeard('');return} // ask cooldown (hey + post-wake commands bypass)
@@ -2684,34 +2826,37 @@ async function loadRepos(){const sel=document.getElementById('repoSelect');if(!s
  const drawAll=repos=>{const inp=document.getElementById('repoSearch');
   const draw=q=>{sel.innerHTML=repos.filter(r=>!q||r.full_name.toLowerCase().includes(q))
    .map(r=>`<option value="${esc(r.full_name)}">${esc(r.full_name)}${r.private?' · private':''} · ${r.open_issues} open</option>`).join('')||'<option>No repos match</option>';
-   if(selectedRepo&&[...sel.options].some(o=>o.value===selectedRepo))sel.value=selectedRepo;
-   const ri=document.getElementById('repoInput');if(ri&&selectedRepo)ri.value=selectedRepo};
+   if(selectedRepo&&[...sel.options].some(o=>parseRepo(o.value)===selectedRepo))sel.value=[...sel.options].find(o=>parseRepo(o.value)===selectedRepo).value;
+   const ri=document.getElementById('repoInput');const cur=parseRepo(sel.value)||parseRepo(sel.selectedOptions&&sel.selectedOptions[0]&&sel.selectedOptions[0].textContent);if(ri&&(selectedRepo||cur)&&!parseRepo(ri.value))ri.value=selectedRepo||cur;else if(ri&&selectedRepo)ri.value=selectedRepo};
   draw(inp?inp.value.trim().toLowerCase():'');
-  sel.onchange=()=>{setSelectedRepo(sel.value);const ri=document.getElementById('repoInput');if(ri)ri.value=sel.value};
+  sel.onchange=()=>{setSelectedRepo(parseRepo(sel.value)||parseRepo(sel.selectedOptions&&sel.selectedOptions[0]&&sel.selectedOptions[0].textContent));const ri=document.getElementById('repoInput');if(ri)ri.value=selectedRepo};
   if(inp)inp.oninput=()=>draw(inp.value.trim().toLowerCase())};
- if(window._repos){drawAll(window._repos);return}
- try{const d=await (await fetch('/api/repos')).json();if(d.error)throw new Error(d.error);
-  window._repos=d.repos;drawAll(d.repos);
+ const who=window._me&&window._me.user;if(window._repos&&who&&window._reposFor===who){drawAll(window._repos);return}window._repos=null;window._reposFor=null;
+ if(window._me&&!who){sel.innerHTML='<option>Connect GitHub to load your repos. Open Connectors to connect.</option>';return}
+ const ep=_identityEpoch;try{const d=await (await fetch(wsQs('/api/repos'),{cache:'no-store'})).json();if(ep!==_identityEpoch)return;if(d.error)throw new Error(d.error);
+  window._repos=d.repos;window._reposFor=d.account;drawAll(d.repos);
  }catch(e){sel.innerHTML='<option>'+esc(e.message)+' Open Connectors to connect.</option>'}}
 
 async function wsAct(action,extra,label){
- try{const r=await fetch('/api/workspace',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...(extra||{})})});
+ try{const r=await fetch('/api/workspace',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(wsBody({action,...(extra||{})}))});
   const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);
-  renderWorkspace(d);
+  if(d.workspace&&d.workspace.id)setSelectedWorkspaceId(d.workspace.id);
+  renderWorkspace(d);await loadState();
   showStatus((label||'Workspace')+(d.pending_approval?' — sent for approval. An admin decides.':' — success.'),'success',{major:true});
  }catch(e){showStatus((label||'Workspace')+' — failed: '+e.message,'failure',{major:true})}}
 function renderWorkspace(d){window._ws=d;
  const box=document.getElementById('workspacePanel');if(!box)return;
  const role=d.role,rank={viewer:0,member:1,admin:2,owner:3}[role]||0;
- const mem=d.members.map(m=>`<div class="kv"><span>${esc(m.name)}${m.email&&m.name!==m.email?' · '+esc(m.email):''}</span><b>${esc(m.role)}${rank>=2&&m.role!=='owner'?` <button class="btn" data-ws="remove" data-uid="${esc(m.user_id)}" style="padding:2px 10px">Remove</button>`:''}</b></div>`).join('');
+ const mem=d.members.map(m=>`<div class="kv"><span>${esc(m.name)}${m.email&&m.name!==m.email?' · '+esc(m.email):''}</span><b>${rank>=2&&m.role!=='owner'?`<select data-ws-role="${esc(m.user_id)}" aria-label="Role for ${esc(m.name)}" style="font:inherit;background:none;border:0;outline:0">${['viewer','member','admin'].filter(r=>({viewer:0,member:1,admin:2}[r]<=rank)).map(r=>`<option value="${r}" ${r===m.role?'selected':''}>${r}</option>`).join('')}</select> <button class="btn" data-ws="remove" data-uid="${esc(m.user_id)}" style="padding:2px 10px">Remove</button>`:esc(m.role)}</b></div>`).join('');
+ const switcher=(d.workspaces&&d.workspaces.length>1)?`<div class="search" style="margin:10px 0"><label style="font-size:13.5px;color:var(--mut)">Workspace&nbsp;</label><select id="wsSwitcher" aria-label="Switch workspace" style="font:inherit;background:none;border:0;outline:0;width:62%">${d.workspaces.map(w=>`<option value="${esc(w.id)}" ${w.id===d.workspace.id?'selected':''}>${esc(w.name)} · ${esc(w.role)}</option>`).join('')}</select></div>`:(d.workspaces&&d.workspaces.length===1?`<p style="font-size:13px;color:var(--mut)">Workspace: ${esc(d.workspace.name)} · ${esc(role)}</p>`:'');
  const inv=(d.invites||[]).map(i=>`<div class="kv"><span>${esc(i.email)}</span><b>invited · ${esc(i.role)}</b></div>`).join('');
  const watch=d.watchlist.length?d.watchlist.map(w=>`<div class="kv"><span>${esc(w.repo)}</span><b>${rank>=1?`<button class="btn" data-ws="unwatch" data-repo="${esc(w.repo)}" style="padding:2px 10px">Remove</button>`:'watching'}</b></div>`).join(''):'<p style="font-size:13.5px;color:var(--mut)">No repos in this workspace yet.</p>';
  const pend=(d.approvals||[]).filter(a=>a.status==='pending');
  const appr=pend.length?pend.map(a=>`<div class="kv"><span>Watch ${esc(a.detail)}</span><b>${rank>=2?`<button class="btn primary" data-ws="approve" data-id="${a.id}" style="padding:2px 10px">Approve</button> <button class="btn" data-ws="reject" data-id="${a.id}" style="padding:2px 10px">Reject</button>`:'pending approval'}</b></div>`).join(''):'';
  const mems=(d.memories||[]).map(m=>`<div class="kv"><span>${esc(m.value)}</span><b><button class="btn" data-ws="forget" data-key="${esc(m.key)}" style="padding:2px 10px">Forget</button></b></div>`).join('');
  const audit=(d.audit||[]).slice(0,6).map(a=>`<div class="kv"><span>${esc(a.action)}${a.detail?' · '+esc(a.detail):''}</span><b>${esc(fmtTs(a.ts))}</b></div>`).join('');
- box.innerHTML=`<h3>${esc(d.workspace.name)}</h3>
- <p style="font-size:13.5px;color:var(--mut)">You are <b>${esc(role)}</b> here. Your watchlist, team and approvals are yours — separate from every other user and from the shared demo.</p>
+ box.innerHTML=`<h3>${esc(d.workspace.name)}</h3>${switcher}
+ <p style="font-size:13.5px;color:var(--mut)">You are <b>${esc(role)}</b> here. Switch workspaces above if you were invited to another — watchlist, connectors, runs, digest and hackathon follow the selected workspace.</p>
  ${rank>=3?`<div class="search"><input id="wsName" value="${esc(d.workspace.name)}" aria-label="Workspace name" style="background:none;border:0;outline:0;font:inherit;width:62%"> <button class="btn" data-ws="rename">Rename</button></div>`:''}
  <h3 style="margin-top:14px">Workspace watchlist</h3>${watch}
  <div class="search" style="margin-top:10px"><input id="wsRepo" placeholder="owner/name" aria-label="Repo to watch in workspace" style="background:none;border:0;outline:0;font:inherit;width:62%"> <button class="btn primary" data-ws="watch">${rank>=1?'Add repo':'Request repo'}</button></div>
@@ -2730,10 +2875,15 @@ function renderWorkspace(d){window._ws=d;
   else if(k==='approve')wsAct('approve',{id:+b.dataset.id},'Approve');
   else if(k==='reject')wsAct('reject',{id:+b.dataset.id},'Reject');
   else if(k==='forget')wsAct('forget_memory',{key:b.dataset.key},'Forget memory');
- });}
+ });
+ const _sw=document.getElementById('wsSwitcher');if(_sw)_sw.onchange=()=>switchWorkspace(_sw.value);
+ box.querySelectorAll('[data-ws-role]').forEach(sel=>sel.onchange=()=>wsAct('set_role',{user_id:sel.dataset.wsRole,role:sel.value},'Change role'));
+ const _sws=document.getElementById('wsSwitcherSettings');
+ if(_sws&&d.workspaces&&d.workspaces.length>1){_sws.innerHTML=`<label style="font-size:13.5px;color:var(--mut)">Workspace&nbsp;</label><select id="wsSwitcherSettingsSel" aria-label="Switch workspace" style="font:inherit">${d.workspaces.map(w=>`<option value="${esc(w.id)}" ${w.id===d.workspace.id?'selected':''}>${esc(w.name)} · ${esc(w.role)}</option>`).join('')}</select>`;
+  document.getElementById('wsSwitcherSettingsSel').onchange=e=>switchWorkspace(e.target.value)}}
 
 async function sbxAct(action,extra,label){
- try{const r=await fetch('/api/sandboxes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...(extra||{})})});
+ try{const r=await fetch('/api/sandboxes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(wsBody({action,...(extra||{})}))});
   const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);
   renderSandboxes(d);
   const run=(d.runs||[])[0]||(d.history||[])[0];
@@ -2743,36 +2893,44 @@ function renderSandboxes(d){
  const box=document.getElementById('sandboxPanel');if(!box)return;
  window._sbxData=d;
  const _fv={};['sbxTask','sbxRepo','sbxCount','sbxTtl','sbxBudget','sbxApproval'].forEach(id=>{const el=document.getElementById(id);if(el)_fv[id]=el.value});
- const cap=d.capability||{},role=cap.role||'anonymous',pref=cap.preferences||{count:3,ttl_minutes:30,budget_usd:1,require_approval:true,editable:false};
+ const cap=d.capability||{},role=cap.role||'anonymous',pref=cap.preferences||{count:1,ttl_minutes:15,budget_usd:0.5,require_approval:true,editable:false};
  const sel=(v,o)=>String(v)===String(o)?' selected':'';
  const blockerLine=list=>(list&&list.length)?`<p class="sbx-blockline"><b>Spawn blocked:</b> ${list.map(b=>esc(b)).join(' · ')}</p>`:'';
- const blockers=blockerLine(cap.spawn_blockers);
- const acting=role==='anonymous'?'Anonymous':(cap.can_approve?'Owner':'Member');
- const ROLES=['Anonymous','Member','Owner'];
+ const blockers=blockerLine(cap.spawn_blockers)+(cap.slot_note?`<p class="sbx-meta">${esc(cap.slot_note)}</p>`:'');
+ const acting=role==='anonymous'?'Anonymous':(role==='owner'?'Owner':'Member');
+ /* Preview never goes above the real PLATFORM role: a member (even
+    owner of their own workspace) must not see the Owner/admin preview.
+    Only the platform owner can preview down. */
+ const ROLES_ALL=['Anonymous','Member','Owner'];
+ const ROLES=ROLES_ALL.slice(0,ROLES_ALL.indexOf(acting)+1);
  if(!ROLES.includes(window._sbxPreview))window._sbxPreview=acting;
  const preview=window._sbxPreview,previewIdx=ROLES.indexOf(preview);
  const prevIdx=(window._sbxPrevIdx==null?previewIdx:window._sbxPrevIdx);window._sbxPrevIdx=null;
  const pAnon=preview==='Anonymous',pMember=preview==='Member',pOwner=preview==='Owner';
  const realAnon=role==='anonymous';
  const canPlan=!pAnon&&!realAnon;
- const canApproveUI=pOwner&&!!cap.can_approve;
+ const canApproveUI=preview===acting&&!!cap.can_approve;
  const canActUI=!pAnon&&!realAnon;
  const canSaveUI=!pAnon&&!!pref.editable;
  const previewNote=preview===acting?'':` Previewing ${preview} — you are signed in as ${acting}; preview never grants extra permissions, the server still enforces your real role.`;
  const roleNote=(pAnon?'Anonymous: read-only. Sign in with WorkOS or connect GitHub to request sandboxes. Nothing runs for anonymous visitors.'
-  :pOwner?'Owner/admin: approve and spawn directly. Caps: max 3 sandboxes, TTL auto-stop/delete, budget hard-stop, audit logged.'
+  :pOwner?'Admin: approve and spawn directly. Credit guardrails: max 1 sandbox, 30m TTL, $0.50/run, daily/monthly caps, audit logged.'
+  :cap.can_approve?'Member: you approve plans in your own workspace before anything spawns. Credit guardrails: max 1 sandbox, 30m TTL, $0.50/run, daily/monthly caps, audit logged.'
   :'Member: request sent to workspace owner/admin. Nothing spins up until approved.')+previewNote;
+ const _counts=(cap.count_choices&&cap.count_choices.length?cap.count_choices:[1]);
+ const _ttls=(cap.ttl_choices&&cap.ttl_choices.length?cap.ttl_choices:[15,30]);
+ const _budgets=(cap.budget_choices&&cap.budget_choices.length?cap.budget_choices:[0.5]);
  const controls=`<div class="sbx-controls">
-   <label>Sandboxes<select id="sbxCount" aria-label="Sandboxes"><option value="1"${sel(pref.count,1)}>1</option><option value="2"${sel(pref.count,2)}>2</option><option value="3"${sel(pref.count,3)}>3</option></select></label>
-   <label>TTL auto-stop<select id="sbxTtl" aria-label="TTL"><option value="15"${sel(pref.ttl_minutes,15)}>15 min</option><option value="30"${sel(pref.ttl_minutes,30)}>30 min</option><option value="60"${sel(pref.ttl_minutes,60)}>60 min</option></select></label>
-   <label>Budget cap<select id="sbxBudget" aria-label="Budget cap"><option value="0.5"${sel(pref.budget_usd,0.5)}>$0.50</option><option value="1"${sel(pref.budget_usd,1)}>$1.00</option><option value="2"${sel(pref.budget_usd,2)}>$2.00</option></select></label>
+   <label>Sandboxes<select id="sbxCount" aria-label="Sandboxes">${_counts.map(n=>`<option value="${n}"${sel(pref.count,n)}>${n}</option>`).join('')}</select></label>
+   <label>TTL auto-stop<select id="sbxTtl" aria-label="TTL">${_ttls.map(n=>`<option value="${n}"${sel(pref.ttl_minutes,n)}>${n} min</option>`).join('')}</select></label>
+   <label>Budget cap<select id="sbxBudget" aria-label="Budget cap">${_budgets.map(n=>`<option value="${n}"${sel(pref.budget_usd,n)}>$${Number(n).toFixed(2)}</option>`).join('')}</select></label>
    <label>Approval<select id="sbxApproval" aria-label="Approval requirement"><option value="1"${pref.require_approval?' selected':''}>Required</option><option value="0"${pref.require_approval?'':' selected'}>No approval step</option></select></label>
-   <div class="sbx-acting"><span>Acting as${preview!==acting?' (preview)':''}</span><div class="sbx-rolepill" role="group" aria-label="Preview sandbox role"><i class="sbx-thumb" style="transform:translateX(${prevIdx*100}%)" data-to="${previewIdx}"></i>${ROLES.map(r=>`<button type="button" data-sbxrole="${r}" class="${r===preview?'on':''}" aria-pressed="${r===preview}" title="Preview ${r} view — signed in as ${acting}${cap.workspace_role?' · workspace '+esc(cap.workspace_role):''}">${r}</button>`).join('')}</div></div>
+   <div class="sbx-acting"><span>Acting as${preview!==acting?' (preview)':''}</span><div class="sbx-rolepill" role="group" aria-label="Preview sandbox role"><i class="sbx-thumb" style="width:calc((100% - 6px)/${ROLES.length});transform:translateX(${prevIdx*100}%)" data-to="${previewIdx}"></i>${ROLES.map(r=>`<button type="button" data-sbxrole="${r}" class="${r===preview?'on':''}" aria-pressed="${r===preview}" title="Preview ${r} view — signed in as ${acting}${cap.workspace_role?' · workspace '+esc(cap.workspace_role):''}">${r}</button>`).join('')}</div></div>
   </div>
   <p class="sbx-meta">${esc(roleNote)} Workspace preferences${pref.saved?' (saved)':' (defaults)'} prefill new plans. Account: ${esc(pref.account_state||'not connected')}. Clean harness template is platform-preconfigured (${cap.platform_harness_ready?'ready':'not ready yet'}).</p>`;
  const anon=pAnon||realAnon;
  const form=`<div class="sbx-taskrow"><input id="sbxTask" placeholder="Coding task — comma-separated parts split across subagents" aria-label="Sandbox task" ${pAnon?'disabled':''}><button class="btn primary" data-sbx="${canPlan?'plan':'signin'}">${pMember&&canPlan?'Request plan':'Plan it'}</button></div>
-  ${anon?`<div class="sbx-signin" id="sbxSignin" hidden><span>${realAnon?'Sign in to plan sandboxes — nothing runs for anonymous visitors.':'Anonymous preview is read-only — switch to Member or Owner to plan.'}</span>${realAnon?'<button class="btn primary" data-sbx="workos">Sign in with WorkOS</button><button class="btn" data-sbx="github">Connect GitHub</button>':''}</div>`:''}
+  ${anon?`<div class="sbx-signin" id="sbxSignin" hidden><span>${realAnon?'Sign in to plan sandboxes — nothing runs for anonymous visitors.':`Anonymous preview is read-only — switch to ${acting} to plan.`}</span>${realAnon?'<button class="btn primary" data-sbx="workos">Sign in with WorkOS</button><button class="btn" data-sbx="github">Connect GitHub</button>':''}</div>`:''}
   <div class="sbx-taskrow sbx-reporow"><input id="sbxRepo" value="${realAnon?'':esc(selectedRepo||'')}" placeholder="${realAnon?'Sign in to choose your repo':'owner/name — your repo'}" aria-label="Repo" ${anon?'disabled':''}><button class="btn" data-sbx="save_preferences" ${canSaveUI?'':'disabled title="'+(pAnon?'Anonymous preview is read-only':realAnon?'Sign in first':'Workspace admin/owner only')+'"'}>Save as workspace defaults</button></div>`;
  const renderRun=(run,ri,inMain)=>{
   const perCap=Number(run.budget_usd)/Math.max(1,run.count);
@@ -2789,7 +2947,7 @@ function renderSandboxes(d){
     <div class="sbx-bar"><i style="width:${pct}%"></i></div>
     ${a.error?`<p class="sbx-block">${esc(a.error)}</p>`:''}
     ${a.logs&&a.logs.length?`<div class="sbx-log">${esc(a.logs.join('\n'))}</div>`:'<div class="sbx-log sbx-log-empty">No logs yet — nothing has run.</div>'}
-    ${a.diff?`<div class="sbx-diff" hidden>${esc(a.diff)}</div>`:''}
+    ${a.diff?`<div class="sbx-diff" hidden>${esc(a.diff)}</div>`:['done','failed','blocked','deleted','expired','merge_approved'].includes(a.status)?'<div class="sbx-diff" hidden>(no diff was returned before this sandbox was cleaned up — see the logs above; nothing was pushed or merged)</div>':''}
     ${a.artifacts&&a.artifacts.length?`<p class="sbx-meta">Artifacts: ${esc(a.artifacts.join(', '))}</p>`:''}
     <div class="actions">
      ${inMain?(a.status==='paused'?`<button class="btn" data-sbx="resume" data-run="${run.id}" data-agent="${a.id}" ${canActUI?'':'disabled title="Read-only in this role"'}>Resume</button>`:`<button class="btn" data-sbx="pause" data-run="${run.id}" data-agent="${a.id}" ${a.status==='running'&&canActUI?'':'disabled'}>Pause</button>`):''}
@@ -2797,14 +2955,14 @@ function renderSandboxes(d){
      <button class="btn" data-sbx="viewdiff" data-run="${run.id}" data-agent="${a.id}">View diff</button>
      ${a.status==='failed'?`<button class="btn primary" data-sbx="retry" data-run="${run.id}" data-agent="${a.id}" ${canActUI?'':'disabled title="Read-only in this role"'}>Retry</button>`:''}
     </div></div>`}).join('')+'</div>';
-  const approvable=['planned','pending_approval','blocked'].includes(run.status);
-  const approveReason=pAnon?'Anonymous preview is read-only':realAnon?'Sign in first':pMember?'Workspace owner/admin approves':!cap.can_approve?'Owner approval required — your real role cannot approve':!approvable?'Plan is '+run.status.replace('_',' '):'';
-  const approveBtn=approvable&&canApproveUI
-   ?`<button class="btn primary" data-sbx="approve" data-run="${run.id}">Approve &amp; spawn</button>`
-   :`<button class="btn primary" disabled title="${esc(approveReason)}">Approve${pOwner?'':' (owner)'} &amp; spawn</button>`;
-  const rejectBtn=approvable&&canApproveUI
-   ?`<button class="btn" data-sbx="reject" data-run="${run.id}">Reject plan</button>`
-   :`<button class="btn" disabled title="${esc(approveReason)}">Reject plan</button>`;
+  const approvable=['planned','pending_approval','blocked','queued'].includes(run.status);
+  const approveReason=pAnon?'Anonymous preview is read-only':realAnon?'Sign in first':preview!==acting?'Previewing '+preview+' — switch to '+acting+' to approve':!cap.can_approve?'Workspace owner/admin approves':!approvable?'Plan is '+run.status.replace('_',' '):'';
+  /* Owner approve/reject controls render only for a real approver in
+     Owner preview; members/anonymous see the reason text, no button. */
+  const approveBtn=canApproveUI&&approvable
+   ?`<button class="btn primary" data-sbx="approve" data-run="${run.id}">Approve &amp; spawn</button>`:'';
+  const rejectBtn=canApproveUI&&approvable
+   ?`<button class="btn" data-sbx="reject" data-run="${run.id}">Reject plan</button>`:'';
   return `<div class="sbx-planbox">
    <p class="sbx-plan-title">Plan · ${run.count} subagent${run.count===1?'':'s'} in parallel · ${esc(run.status.replace('_',' '))}</p>
    <ul class="sbx-plan-list">
@@ -2817,29 +2975,37 @@ function renderSandboxes(d){
    ${inMain&&ri===0?controls:''}
    <div class="actions">${inMain?approveBtn+rejectBtn:''}
     ${inMain&&approveReason?`<span class="sbx-meta">${esc(approveReason)}.</span>`:''}
-    ${run.status==='awaiting_merge_review'?`<button class="btn" data-sbx="merge_review" data-run="${run.id}" ${canActUI?'':'disabled title="Read-only in this role"'}>Merge review</button><button class="btn primary" data-sbx="merge_approve" data-run="${run.id}" ${canApproveUI?'':'disabled title="Owner approval required"'}>Approve merge (no push)</button>`:''}
+    ${run.status==='awaiting_merge_review'?`<button class="btn" data-sbx="merge_review" data-run="${run.id}" ${canActUI?'':'disabled title="Read-only in this role"'}>Merge review</button>${canApproveUI?`<button class="btn primary" data-sbx="merge_approve" data-run="${run.id}">Approve merge (no push)</button>`:''}`:''}
     ${inMain&&!['deleted','rejected','expired'].includes(run.status)?`<button class="btn" data-sbx="stop" data-run="${run.id}" ${canActUI?'':'disabled title="Read-only in this role"'}>Stop &amp; delete all</button>`:''}
    </div>
    ${(run.audit||[]).length?`<p class="sbx-meta">Audit: ${esc(run.audit.map(a=>a.action).join(' → '))}</p>`:''}
   </div>${agents}`};
- const mainRuns=(d.runs||[]).filter(r=>!['deleted','rejected','expired','merge_approved','done','completed'].includes(r.status));
- const histRuns=[...(d.history||[]),...(d.runs||[]).filter(r=>['deleted','rejected','expired','merge_approved','done','completed'].includes(r.status))];
+ const mainRuns=pAnon?[]:(d.runs||[]).filter(r=>!['deleted','rejected','expired','merge_approved','done','completed'].includes(r.status));
+ /* Real history count always shows, even in Anonymous preview:
+    preview hides the cards, it must not claim 0 finished runs. */
+ const realHist=[...(d.history||[]),...(d.runs||[]).filter(r=>['deleted','rejected','expired','merge_approved','done','completed'].includes(r.status))];
+ const histCount=d.history_count!=null?d.history_count:realHist.length;
+ const histRuns=pAnon?[]:realHist;
  const runs=mainRuns.map((run,ri)=>renderRun(run,ri,true)).join('');
- const history=histRuns.length?`<details class="sbx-history"><summary>Sandbox history · ${d.history_count!=null?d.history_count:histRuns.length} finished run${histRuns.length===1?'':'s'}</summary>
-   <p class="sbx-meta">Deleted, completed and rejected runs live here, collapsed, so they never litter the main section. Diffs, artifacts and audit are retained until history is cleared.</p>
-   <div class="actions"><button class="btn" data-sbx="clear_history" ${canApproveUI?'':'disabled title="'+(pAnon?'Anonymous preview is read-only':realAnon?'Sign in first':'Workspace admin/owner only')+'"'}>Clear history</button>${canApproveUI?'':'<span class="sbx-meta">Clearing history needs workspace admin/owner.</span>'}</div>
-   ${histRuns.map((run,ri)=>renderRun(run,ri,false)).join('')}</details>`:'';
- box.innerHTML=`<p class="sbx-intro">Ask for a coding task. SpriteOps plans it, you approve caps and TTL, then subagents spin up in ephemeral Fly sandboxes where a free-brain coding harness writes a bounded patch, runs tests, streams the real diff back for merge-review, and deletes itself. Free brain is rate-limited; failure is honest blocked, never a fake patch. You are <b>${esc(acting)}</b>${cap.workspace_role?' · workspace '+esc(cap.workspace_role):''}${preview!==acting?` · previewing <b>${esc(preview)}</b>`:''}.</p>
+ /* History section always renders (even empty) so it is findable;
+    previously it only existed once a finished run existed, which
+    read as "no sandbox history" at all. */
+ const canClear=!!cap.can_approve&&histCount>0;
+ const clearBtn=canClear?`<div class="actions"><button class="btn" data-sbx="clear_history">Clear history</button></div>`:'';
+ const history=`<details class="sbx-history"><summary>Sandbox history · ${histCount} finished run${histCount===1?'':'s'}${pAnon&&histCount?' · hidden in Anonymous preview':''}</summary>
+   <p class="sbx-meta">Deleted, completed and rejected runs live here, collapsed, so they never litter the main section. Diffs, artifacts and audit are retained until you clear history. Blocked and failed runs stay above until you retry, reject or delete them.${role==='owner'?' As platform owner you see finished runs from every workspace here; clearing only clears your own workspace, never another user workspace.':''}</p>
+   ${histCount?clearBtn+(histRuns.length?histRuns.map((run,ri)=>renderRun(run,ri,false)).join(''):`<p class="sbx-meta">Anonymous preview hides your ${histCount} finished run${histCount===1?'':'s'} — switch preview to ${acting} to see them, or clear them above.</p>`):`<p class="sbx-meta">${realAnon?'Sign in to see your sandbox history — anonymous visitors have none.':(d.history_elsewhere?`No finished runs in this workspace — ${d.history_elsewhere} finished run${d.history_elsewhere===1?'':'s'} in your other workspace. Switch workspace in Settings/Connectors to see ${d.history_elsewhere===1?'it':'them'}.`:'No finished sandbox runs in your workspace yet. Plan a task above; once a run is deleted, rejected or merge-approved it lands here.')}</p>`}</details>`;
+ box.innerHTML=`<p class="sbx-intro">Ask for a coding task. SpriteOps plans it, you approve caps and TTL, then subagents spin up in ephemeral Fly sandboxes where a free-brain coding harness writes a bounded patch, runs tests, streams the real diff back for merge-review, and deletes itself. Free brain is rate-limited; failure is honest blocked, never a fake patch. You are <b>${esc(acting)}</b>${cap.workspace_role&&role!=='owner'?' · workspace role: '+esc(cap.workspace_role):''}${preview!==acting?` · previewing <b>${esc(preview)}</b>`:''}.</p>
  ${blockers}${form}${runs||`<div class="sbx-planbox">
    <p class="sbx-plan-title">Plan · awaiting task</p>
    <ul class="sbx-plan-list">
-    <li>${realAnon?'Sign in, then plan a coding task — it splits across Sandbox A/B/C on their own branches.':pAnon?'Anonymous preview is read-only — switch to Member or Owner, then plan a coding task.':'Plan a coding task above — it splits across Sandbox A/B/C on their own branches.'}</li>
+    <li>${realAnon?'Sign in, then plan a coding task — it splits across Sandbox A/B/C on their own branches.':pAnon?`Anonymous preview is read-only — switch to ${acting}, then plan a coding task.`:'Plan a coding task above — it splits across Sandbox A/B/C on their own branches.'}</li>
     <li>Each forks the clean platform coding harness into its own ephemeral sandbox; free brain writes the patch inside, parent only orchestrates. Public or user-authorized accessible repo only; no push/PR.</li>
     <li>Accounts are scoped OAuth/vault grants per user — local sessions/cookies are never copied into a sandbox.</li>
    </ul>
    ${controls}
-   <div class="actions"><button class="btn primary" disabled title="${realAnon?'Sign in and plan a task first':'Plan a task first'}">Approve${pOwner?'':' (owner)'} &amp; spawn</button><button class="btn" disabled title="${realAnon?'Sign in and plan a task first':'Plan a task first'}">Reject plan</button><span class="sbx-meta">${realAnon?'Sign in and plan a task first.':pAnon?'Anonymous preview is read-only.':'Plan a task first.'} Nothing is simulated.</span></div>
-  </div><p class="sbx-meta">Sandbox cards appear here after you set a plan — exactly the number of sandboxes you selected (1, 2 or 3).</p>`}${history}`;
+   <div class="actions"><span class="sbx-meta">${realAnon?'Sign in and plan a task first.':pAnon?'Anonymous preview is read-only.':pMember&&!cap.can_approve?'Plan a task first — workspace owner/admin approves before anything spawns.':'Plan a task first — approval appears here once a plan exists.'} Nothing is simulated.</span></div>
+  </div><p class="sbx-meta">Sandbox cards appear here after you set a plan — exactly the number of sandboxes you selected.</p>`}${history}`;
  Object.entries(_fv).forEach(([id,v])=>{const el=document.getElementById(id);if(el&&v!=='')el.value=v});
  requestAnimationFrame(()=>{const th=box.querySelector('.sbx-thumb');if(th)th.style.transform='translateX('+(+th.dataset.to*100)+'%)'});
  box.querySelectorAll('[data-sbxrole]').forEach(b=>{
@@ -2849,19 +3015,20 @@ function renderSandboxes(d){
    const nb=box.querySelector('[data-sbxrole="'+b.dataset.sbxrole+'"]');if(nb)nb.focus({preventScroll:true});};
   b.onclick=pick;
   b.onkeydown=e=>{const i=ROLES.indexOf(b.dataset.sbxrole);let j=null;
-   if(e.key==='ArrowRight'||e.key==='ArrowDown')j=(i+1)%3;
-   else if(e.key==='ArrowLeft'||e.key==='ArrowUp')j=(i+2)%3;
-   else if(e.key==='Home')j=0;else if(e.key==='End')j=2;
+   if(e.key==='ArrowRight'||e.key==='ArrowDown')j=(i+1)%ROLES.length;
+   else if(e.key==='ArrowLeft'||e.key==='ArrowUp')j=(i+ROLES.length-1)%ROLES.length;
+   else if(e.key==='Home')j=0;else if(e.key==='End')j=ROLES.length-1;
    if(j!=null){e.preventDefault();const t=box.querySelector('[data-sbxrole="'+ROLES[j]+'"]');if(t)t.click()}};});
  box.querySelectorAll('[data-sbx]').forEach(b=>b.onclick=()=>{
   const k=b.dataset.sbx,run=b.dataset.run,agent=b.dataset.agent;
   if(k==='signin'){const s=document.getElementById('sbxSignin');if(s)s.hidden=false;showStatus(realAnon?'Sandboxes — sign in with WorkOS or connect GitHub to plan. Nothing runs for anonymous visitors.':'Sandboxes — Anonymous preview is read-only. Switch to Member or Owner to plan.','failure',{major:true});return}
   if(k==='workos'){showStatus('Sign in with WorkOS — taking you to AuthKit…','working');setTimeout(()=>{location.href='/auth/workos'},450);return}
-  if(k==='github'){showStatus('Connect GitHub — taking you to GitHub sign-in…','working');setTimeout(()=>{location.href='/auth/github'},450);return}
+  if(k==='github'){showStatus('Connect GitHub — taking you to GitHub sign-in…','working');setTimeout(()=>{location.href=authUrl('/auth/github')},450);return}
   if(k==='viewdiff'){const card=b.closest('.sbx-agent'),diff=card&&card.querySelector('.sbx-diff');
    if(diff){diff.hidden=!diff.hidden}else{sbxAct('collect',{run_id:run,agent_id:agent},'Sandbox diff')}return}
-  if(k==='plan')sbxAct('plan',{task:document.getElementById('sbxTask').value,repo:document.getElementById('sbxRepo').value,count:+document.getElementById('sbxCount').value,ttl_minutes:+document.getElementById('sbxTtl').value,budget_usd:+document.getElementById('sbxBudget').value},'Sandbox plan');
+  if(k==='plan')sbxAct('plan',{task:document.getElementById('sbxTask').value,repo:parseRepo(document.getElementById('sbxRepo').value),count:+document.getElementById('sbxCount').value,ttl_minutes:+document.getElementById('sbxTtl').value,budget_usd:+document.getElementById('sbxBudget').value},'Sandbox plan');
   else if(k==='save_preferences')sbxAct('save_preferences',{count:+document.getElementById('sbxCount').value,ttl_minutes:+document.getElementById('sbxTtl').value,budget_usd:+document.getElementById('sbxBudget').value,require_approval:document.getElementById('sbxApproval').value==='1'},'Sandbox preferences saved');
+  else if(k==='clear_history'){if(confirm('Clear sandbox history? Finished runs stop being listed; spend/audit records stay on disk.'))sbxAct(k,{},'Sandbox history cleared')}
   else sbxAct(k,{run_id:run,agent_id:agent},'Sandbox '+k.replace('_',' '));
  });
  const active=(d.runs||[]).some(r=>['running','spawning'].includes(r.status));
@@ -2870,21 +3037,28 @@ function renderSandboxes(d){
 }
 async function loadSandboxes(){
  const box=document.getElementById('sandboxPanel');if(!box)return;
- try{const r=await fetch('/api/sandboxes');const d=await r.json();
+ const ep=_identityEpoch;try{const r=await fetch(wsQs('/api/sandboxes'),{cache:'no-store'});const d=await r.json();if(ep!==_identityEpoch)return;
   if(!r.ok)throw new Error(d.error||r.status);renderSandboxes(d);
  }catch(e){box.innerHTML='<p class="sbx-block">Sandbox state unavailable: '+esc(e.message)+'</p>'}}
-async function loadWorkspace(){
- const box=document.getElementById('workspacePanel');if(!box)return;
- if(!(window._me&&window._me.workos&&window._me.workos.user))return;
- try{const r=await fetch('/api/workspace');const d=await r.json();
-  if(!r.ok)throw new Error(d.error||r.status);renderWorkspace(d);
- }catch(e){box.innerHTML='<h3>Your workspace</h3><p style="font-size:13.5px;color:var(--mut)">Workspace unavailable: '+esc(e.message)+'</p>'}}
+async function loadWorkspace(retry){
+ const box=document.getElementById('workspacePanel');
+ const settingsBox=document.getElementById('wsSwitcherSettings');
+ if(!(window._me&&window._me.workos&&window._me.workos.user)){window._ws=null;if(box)box.innerHTML='<h3>Your workspace</h3><p style="font-size:13.5px;color:var(--mut)">Sign in with WorkOS and your own workspace appears here.</p>';return}
+ const ep=_identityEpoch;try{const r=await fetch(wsQs('/api/workspace'),{cache:'no-store'});const d=await r.json();if(ep!==_identityEpoch)return;
+  if(!r.ok){if(!retry&&d.code==='workspace_not_member'&&selectedWorkspaceId()){setSelectedWorkspaceId('');await loadMe();await loadState();route();return loadWorkspace(true)}throw new Error(d.error||r.status)}
+  if(d.workspace&&d.workspace.id)setSelectedWorkspaceId(d.workspace.id);
+  window._ws=d;
+  if(box)renderWorkspace(d);
+  else if(settingsBox&&d.workspaces&&d.workspaces.length>1){settingsBox.innerHTML=`<label style="font-size:13.5px;color:var(--mut)">Workspace&nbsp;</label><select id="wsSwitcherSettingsSel" aria-label="Switch workspace" style="font:inherit">${d.workspaces.map(w=>`<option value="${esc(w.id)}" ${w.id===d.workspace.id?'selected':''}>${esc(w.name)} · ${esc(w.role)}</option>`).join('')}</select>`;
+   document.getElementById('wsSwitcherSettingsSel').onchange=e=>switchWorkspace(e.target.value)}
+ }catch(e){window._ws=null;if(box)box.innerHTML='<h3>Your workspace</h3><p style="font-size:13.5px;color:var(--mut)">Workspace unavailable: '+esc(e.message)+'</p>'}}
 async function loadConnectors(){const box=document.getElementById('connCatalog');if(!box)return;
+ const ep=_identityEpoch;
  try{const [cat,me]=await Promise.all([
-   window._cat?Promise.resolve(window._cat):fetch('/api/connectors').then(r=>r.json()),
-   window._me?Promise.resolve(window._me):fetch('/api/me').then(r=>r.json()),
+   fetch(wsQs('/api/connectors'),{cache:'no-store'}).then(r=>r.json()),
+   fetch(wsQs('/api/me'),{cache:'no-store'}).then(r=>r.json()),
    ]);
-  window._cat=cat;window._me=me;
+  const cleared=noteIdentity(me);if(_identityEpoch!==ep+(cleared?1:0))return;window._cat=cat;window._me=me;
   loadWorkspace();
   const cb=document.getElementById('connectBtn'),db=document.getElementById('disconnectBtn');
   if(cb)cb.style.display=me.user?'none':'';if(db)db.style.display=me.user?'':'none';
@@ -2908,7 +3082,7 @@ async function loadConnectors(){const box=document.getElementById('connCatalog')
   const logoOf=c=>c.logo_url
    ?`<span class="conn-logo"><img src="${esc(c.logo_url)}" alt="" loading="lazy" onerror="this.parentNode.textContent='${esc((c.name||c.provider||'?').trim().charAt(0).toUpperCase())}'"></span>`
    :`<span class="conn-logo">${esc(c.glyph||(c.name||c.provider||'?').trim().charAt(0).toUpperCase())}</span>`;
-  const connRow=c=>`<div class="conn" title="${esc(c.description||'')}">${logoOf(c)}<span class="conn-main"><b>${esc(c.name||c.provider)}</b><span class="conn-status${c.connected?' on':''}">${esc(statusOf(c))}</span></span><span class="conn-auth">${esc(authLabel(c.auth_kind))}</span>${c.view?`<a class="btn" href="/${c.view}">Open</a>`:(c.setup_url?`<a class="btn" href="${esc(c.setup_url)}" target="_blank" rel="noopener">${c.connected?'Manage':'Connect'}</a>`:'')}</div>`;
+  const connRow=c=>`<div class="conn" title="${esc(c.description||'')}">${logoOf(c)}<span class="conn-main"><b>${esc(c.name||c.provider)}</b><span class="conn-status${c.connected?' on':''}">${esc(statusOf(c))}</span></span><span class="conn-auth">${esc(authLabel(c.auth_kind))}</span>${c.view?`<a class="btn" href="/${c.view}">Open</a>`:(c.setup_url?`<a class="btn" href="${esc(c.setup_url)}"${c.setup_url.startsWith('/')?'':' target="_blank" rel="noopener"'}>${c.connected?'Manage':'Connect'}</a>`:'')}${c.connect_action==='api_key'&&!c.connected?`<button class="btn" data-connect-key="${esc(c.provider)}" data-connect-name="${esc(c.name||c.provider)}">Connect</button>`:''}${c.connected&&c.scope==='member'?`<button class="btn" data-disconnect="${esc(c.provider)}">Disconnect</button>`:''}</div>`;
   const draw=q=>{const list=all.filter(c=>!q||((c.name||'')+' '+c.provider+' '+(c.auth_kind||'')+' '+statusOf(c)).toLowerCase().includes(q));
    /* Clear demarcation: Connected first (Box, GitHub, then any other
       connected in gateway order), then Available in gateway order. */
@@ -2938,6 +3112,17 @@ async function loadConnectors(){const box=document.getElementById('connCatalog')
     box.scrollTop=max*Math.min(1,Math.max(0,(e.clientY-r.top)/r.height))};
   }
   draw('');requestAnimationFrame(syncBar);
+  box.onclick=async e=>{
+   const kb=e.target.closest('[data-connect-key]'),db2=e.target.closest('[data-disconnect]');
+   if(kb){const key=prompt('Paste YOUR OWN '+kb.dataset.connectName+' API key. It is verified live with '+kb.dataset.connectName+', stored encrypted for your workspace only, and never shared with the owner or other users.');
+    if(!key)return;kb.disabled=true;kb.textContent='Verifying…';
+    try{const r=await fetch('/api/connect',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(wsBody({provider:kb.dataset.connectKey,api_key:key.trim()}))});
+     const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);
+     showStatus(kb.dataset.connectName+' connected'+(d.account?' · '+d.account:''),'success');loadConnectors();
+    }catch(err){showStatus(err.message,'failure',{major:true});kb.disabled=false;kb.textContent='Connect'}}
+   if(db2){if(!confirm('Disconnect your own '+db2.dataset.disconnect+'?'))return;
+    const r=await fetch('/api/disconnect',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(wsBody({provider:db2.dataset.disconnect}))});
+    const dd=await r.json().catch(()=>({}));if(r.ok){showStatus(db2.dataset.disconnect+' disconnected','success');if(db2.dataset.disconnect==='github'){clearIdentityState();await loadMe();await loadState();route()}loadConnectors()}else showStatus('Disconnect failed: '+(dd.error||r.status),'failure',{major:true})}};
   const inp=document.getElementById('connSearch');
   inp.oninput=()=>{draw(inp.value.trim().toLowerCase());box.scrollTop=0;requestAnimationFrame(syncBar)};
   /* Integrations: internal services, no manual connect, no button. */
@@ -2960,6 +3145,7 @@ async function loadConnectors(){const box=document.getElementById('connCatalog')
   }
   syncConnectorHeadStats();
  }catch(e){box.textContent='Catalog unavailable: '+e.message}}
+addEventListener('pageshow',e=>{if(e.persisted){clearIdentityState();loadMe().then(loadState).then(()=>route())}});
 addEventListener('hashchange',()=>loadState().then(route));
 addEventListener('popstate',()=>loadState().then(route));
 document.querySelectorAll('#dots a').forEach(a=>a.addEventListener('click',e=>{
@@ -2967,9 +3153,13 @@ document.querySelectorAll('#dots a').forEach(a=>a.addEventListener('click',e=>{
 /* load the per-user session up front too: Overview needs-you/System read
    window._me, and without this a connected user still got a stale
    "Connect GitHub" needs row until they visited Connectors */
-async function loadMe(){if(window._me)return;
- try{window._me=await (await fetch('/api/me')).json()}catch(e){}}
-Promise.all([loadState(),loadMe()]).then(()=>{route();
+async function loadMe(retry){const ep=_identityEpoch;
+ try{const r=await fetchRetry(wsQs('/api/me'),{cache:'no-store'});const me=await r.json().catch(()=>({}));
+  if(!r.ok){if(!retry&&me.code==='workspace_not_member'&&selectedWorkspaceId()){setSelectedWorkspaceId('');return loadMe(true)}return}
+  const cleared=noteIdentity(me);if(_identityEpoch!==ep+(cleared?1:0))return;window._me=me;
+  if(me.workspace&&me.workspace.id&&!localStorage.spriteopsWorkspaceId)setSelectedWorkspaceId(me.workspace.id);
+ }catch(e){}}
+loadMe().then(loadState).then(()=>{route();
  if(currentView()==='overview'&&!sessionStorage.spriteopsGreeted){
   sessionStorage.spriteopsGreeted='1';
   const ph=DATA.phase&&DATA.phase.name,last=DATA.runs&&DATA.runs[0];
@@ -3032,8 +3222,8 @@ function consolidate(name){
   runs:[['Runs',String(totals().runs)],['Artifacts',String(totals().artifacts)],['Sandbox spent',fmtUsd((DATA.spend||{}).sandbox_usd)],['State',phaseLabel()]],
   digest:[['Status',DATA.artifacts.some(a=>a.kind==='digest')?'Awaiting review':'No digest yet'],['Repo',digestRepo().split('/').pop()||'—'],['Open items',String(openCount(digestRepo()))],['Saved',DATA.artifacts.find(a=>a.kind==='digest')?fmtTs(DATA.artifacts.find(a=>a.kind==='digest').ts).split(',')[0]:'—']],
   artifacts:[['Artifacts',String(totals().artifacts)],['Disk',fmtBytes(totals().disk_bytes)],['Runs',String(totals().runs)],['State',phaseLabel()]],
-  connectors:[['Box',window._box?(window._box.connected?'Connected':'Not granted'):'Checking…'],['GitHub',window._me&&window._me.user?esc(window._me.user):(DATA.mode==='sprites-connector'?'Connected':'Not connected')],['Catalog',window._cat?String(window._cat.connectors.length):'unavailable'],['Policy','Deny by default']],
-  settings:[['Brain',(DATA.brain&&DATA.brain.configured)?'Free tier':'unavailable'],['Model spent',fmtUsd((DATA.spend||{}).model_usd)],['Sandbox spent',fmtUsd((DATA.spend||{}).sandbox_usd)],['Fly month','unavailable']]};
+  connectors:[['Box',window._box?(window._box.connected?'Connected'+(window._box.account?' · '+esc(window._box.account):''):'Not connected'):'Checking…'],['GitHub',window._me&&window._me.user?esc(window._me.user):'Not connected'],['Catalog',window._cat?String(window._cat.connectors.length):'unavailable'],['Policy','Deny by default']],
+  settings:(DATA.role==='owner'?[['Brain',(DATA.brain&&DATA.brain.configured)?'Free tier':'unavailable'],['Model spent',fmtUsd((DATA.spend||{}).model_usd)],['Sandbox spent',fmtUsd((DATA.spend||{}).sandbox_usd)],['Fly month','unavailable']]:[['Role',DATA.role||'anonymous'],['Your repos',String(DATA.watchlist.length)],['Connectors','Yours only'],['Security','Locked']])};
  stats.innerHTML=(HSTATS[name]||[]).map(x=>`<span><small>${x[0]}</small><b class="${x[2]||''}">${x[1]}</b></span>`).join('');
  stats.style.display='';
  const _talk2=document.getElementById('talkCard');
@@ -3079,7 +3269,9 @@ function consolidate(name){
   const _needRows=[];
   if(!(window._me&&window._me.user))_needRows.push(`<div class="need-row"><span class="need-ic"><svg viewBox="0 0 24 24"><path d="M12 22v-5M9 2v6M15 2v6M5 8h14v3a7 7 0 0 1-14 0Z"/></svg></span><div class="need-tx"><b>Connect GitHub</b><span>${_fails.length?'Watch on '+esc(repo())+' failed ×'+_fails.length+' — connector not connected.':'Session only.'}</span></div><span class="need-when">${_fails[0]?_ago(_fails[0].ts):''}</span><button class="btn primary" data-act="connect">Connect</button></div>`);
   if(_dig)_needRows.push(`<div class="need-row"><span class="need-ic"><svg viewBox="0 0 24 24"><path d="M4 22h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-4 0V9"/><path d="M18 14h-8M15 18h-5"/></svg></span><div class="need-tx"><b>Review digest draft</b><span>Awaiting approval.</span></div><span class="need-when">${_ago(_dig.ts)}</span><button class="btn" data-act="open">Review</button></div>`);
-  ((DATA.flow||{}).dispatches||[]).filter(d=>d.status==='pending_approval').forEach(d=>_needRows.push(`<div class="need-row"><span class="need-ic"><svg viewBox="0 0 24 24"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4Z"/></svg></span><div class="need-tx"><b>Approve dispatch #${d.id}</b><span>${esc(String(d.detail||d.destination||'Outbound send awaiting your approval.').slice(0,120))}</span></div><button class="btn primary" data-act="approve" data-id="${d.id}">Approve</button></div>`));
+  /* Header approve is owner-only, gated here as well as server-side:
+     a member must never see it, even with stale owner state loaded. */
+  if(DATA.role==='owner')((DATA.flow||{}).dispatches||[]).filter(d=>d.status==='pending_approval').forEach(d=>_needRows.push(`<div class="need-row"><span class="need-ic"><svg viewBox="0 0 24 24"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4Z"/></svg></span><div class="need-tx"><b>Approve dispatch #${d.id}</b><span>${esc(String(d.detail||d.destination||'Outbound send awaiting your approval.').slice(0,120))}</span></div><button class="btn primary" data-act="approve" data-id="${d.id}">Approve</button></div>`));
   /* NEEDS-YOU DROPDOWN: issues live in a dropdown under the header stat,
      not visibly on the page. Trigger = "Needs you / N actions" stat. */
   const needsCard=null;
@@ -3104,6 +3296,7 @@ function consolidate(name){
     const d=String(detail||'').replace(/\s*\(owner sets [^)]+\)/,'').replace(/pollinations\/accounts\/fireworks\/models\//,'').replace(/\s+tools=\[\]$/,'');
     if(/brain|answer/i.test(kind+d))return['Answered from the free brain','General question answered on the free tier. Spend: $0.'];
     if(/build/i.test(kind)&&/block|budget|approval|held/i.test(d))return['Build plan held for budget approval',d];
+    if(/^sandbox /i.test(kind)){const _m={'plan.created':'Sandbox plan created','plan.approved':'Sandbox approved','plan.rejected':'Sandbox plan rejected','run.deleted':'Sandbox deleted','agent.deleted':'Sandbox agent deleted','merge.review':'Sandbox merge reviewed','merge.approved':'Sandbox merge approved'};return[_m[kind.replace(/^sandbox /i,'')]||('Sandbox '+kind.replace(/^sandbox /i,'')),d]}
     if(/digest/i.test(kind+d))return['Digest saved','Written to persistent disk.'];
     return[kind.charAt(0).toUpperCase()+kind.slice(1),d.length>110?d.slice(0,107).trimEnd()+'…':d]};
    const _rows=[];
@@ -3113,7 +3306,7 @@ function consolidate(name){
    _rows.sort((a,b)=>b.ts-a.ts);
    const _grouped=[];for(const r of _rows){const g=_grouped.find(x=>x.title===r.title&&x.cls===r.cls);if(g){g.n++}else _grouped.push({...r,n:1})}
    const _ic={ok:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/></svg>',bad:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 9 6 6M15 9l-6 6"/></svg>',warn:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 7v6M12 16.5v.5"/></svg>',run:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 7v5l3 3"/></svg>'};
-   const actCard=el('div','card',`<h3 class="v2h">Activity<span class="act-filters"><button class="on" data-f="all">All</button><button data-f="agent">Agent</button><button data-f="errors">Errors</button></span></h3><div class="act-list">${_grouped.map(r=>`<div class="act-row" data-cat="${r.cat}"><span class="act-ic ${r.cls}">${_ic[r.cls]}</span><div class="act-tx"><b>${r.title}${r.n>1?'<span class="act-x">×'+r.n+'</span>':''}</b><span>${r.sub}</span></div><span class="act-when">${_ago(r.ts)}</span></div>`).join('')||'<div class="act-row"><div class="act-tx"><b>No activity yet</b><span>Manual Wake runs a real watch.</span></div></div>'}</div><div class="act-foot"><span>Repeats grouped · exact times in Logs</span><button type="button" data-viewlogs>View logs</button></div>`);
+   const actCard=el('div','card',`<h3 class="v2h">Activity<span class="act-filters"><button class="on" data-f="all">All</button><button data-f="agent">Agent</button><button data-f="errors">Errors</button></span></h3><div class="act-list">${_grouped.map(r=>`<div class="act-row" data-cat="${r.cat}"><span class="act-ic ${r.cls}">${_ic[r.cls]}</span><div class="act-tx"><b>${esc(r.title)}${r.n>1?'<span class="act-x">×'+r.n+'</span>':''}</b><span>${esc(r.sub)}</span></div><span class="act-when">${_ago(r.ts)}</span></div>`).join('')||'<div class="act-row"><div class="act-tx"><b>No activity yet</b><span>Manual Wake runs a real watch.</span></div></div>'}</div><div class="act-foot"><span>Repeats grouped · exact times in Logs</span><button type="button" data-viewlogs>View logs</button></div>`);
    actCard.querySelectorAll('.act-filters button').forEach(b=>b.onclick=()=>{b.parentNode.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));
     let _shown=0;actCard.querySelectorAll('.act-row[data-cat]').forEach(r=>{const _m=b.dataset.f==='all'||r.dataset.cat===b.dataset.f;if(_m)_shown++;r.style.display=_m?'':'none'});
     let _e=actCard.querySelector('.act-empty');if(!_e){_e=el('div','act-row act-empty','<div class="act-tx"><b>Nothing here</b><span>No matching activity yet.</span></div>');actCard.querySelector('.act-list').appendChild(_e)}_e.style.display=_shown?'none':''});
@@ -3138,16 +3331,20 @@ function consolidate(name){
  }else if(name==='runs'){
   const _hist=byTitle('run history');
   if(_hist&&!_hist.querySelector('.act-filters')){const f=el('span','act-filters','<button class="on" data-f="all">All</button><button data-f="agent">Agent</button><button data-f="errors">Errors</button>');
-   const _fr=el('div','','');_fr.style.cssText='display:flex;justify-content:flex-end;margin-bottom:10px';_fr.appendChild(f);_hist.insertBefore(_fr,_hist.firstChild);_hist.querySelectorAll('.item').forEach((it,i)=>{if(i>5)it.style.display='none'});
+   const _fr=el('div','','');_fr.style.cssText='display:flex;justify-content:flex-end;margin-bottom:10px';_fr.appendChild(f);_hist.insertBefore(_fr,_hist.firstChild);
+   const _scroll=el('div','run-history-scroll','');_scroll.setAttribute('aria-label','Run history, scrollable');
+   const _acts=_hist.querySelector(':scope>.actions');
+   _hist.querySelectorAll(':scope>.item').forEach(it=>_scroll.appendChild(it));
+   if(_acts)_hist.insertBefore(_scroll,_acts);else _hist.appendChild(_scroll);
    f.querySelectorAll('button').forEach(b=>b.onclick=()=>{b.parentNode.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));
-    let _shown=0;_hist.querySelectorAll('.item').forEach(it=>{const bad=/Failed/.test(it.textContent);
-     it.style.display=((b.dataset.f==='all'||(b.dataset.f==='errors')===bad)&&_shown<6)?(_shown++,''):'none'});
-     let _e=_hist.querySelector('.act-empty');if(!_e){_e=el('div','item act-empty','<b>Nothing here</b><p>No matching runs yet.</p>');_hist.appendChild(_e)}_e.style.display=_shown?'none':''})}
+    let _shown=0;_scroll.querySelectorAll('.item').forEach(it=>{if(it.classList.contains('act-empty'))return;const bad=/Failed/.test(it.textContent);
+     it.style.display=(b.dataset.f==='all'||(b.dataset.f==='errors')===bad)?(_shown++,''):'none'});
+     let _e=_scroll.querySelector('.act-empty');if(!_e){_e=el('div','item act-empty','<b>Nothing here</b><p>No matching runs yet.</p>');_scroll.appendChild(_e)}_e.style.display=_shown?'none':'';_scroll.scrollTop=0})}
   const _sbxJump=el('div','','<div class="item"><b>Ephemeral Subagent Sandboxes</b><p>The full sandboxes section is directly below on this page.</p></div><div class="actions"><button class="btn primary" type="button" id="sbxJump">Go to sandboxes</button></div>');
   left=tabCard([{label:'History',node:_hist},{label:'Sandbox',node:_sbxJump},{label:'Phases',node:byTitle('wake phases')}]);
   const _jb=_sbxJump.querySelector('#sbxJump');if(_jb)_jb.onclick=()=>{const t=document.getElementById('sandboxes');if(t)t.scrollIntoView({behavior:'smooth',block:'start'})};
   extra=byTitle('ephemeral subagent sandboxes');
-  right=detailCard('This run',[el('div','',`<div class="kv"><span>Phase</span><b>${esc(phaseLabel())}</b></div><div class="kv"><span>Isolation</span><b>Scrubbed env · hard timeout</b></div><div class="kv"><span>Patch drafts</span><b>Review first, never auto-applied</b></div><div class="actions"><button class="btn" data-act="repro">Run Repro</button></div>`)]);
+  right=detailCard('This run',[el('div','',`<div class="kv"><span>Phase</span><b>${esc(phaseLabel())}</b></div><div class="kv"><span>Isolation</span><b>Scrubbed env · hard timeout</b></div><div class="kv"><span>Patch drafts</span><b>Review first, never auto-applied</b></div>${DATA.role==='owner'?'<div class="actions"><button class="btn" data-act="repro">Run Repro</button></div>':'<p style="font-size:13.5px;color:var(--mut)">Run Repro is owner-only on the shared Sprite. Your workspace runs above are your scans; use Ephemeral Subagent Sandboxes for your own coding tasks.</p>'}`)]);
  }else if(name==='digest'){
   left=tabCard([{label:'Digest',node:byTitle('latest digest')},{label:'Draft thread',node:byTitle('draft thread')}]);
   right=detailCard('Approval',[byTitle('digest details')]);
@@ -3169,9 +3366,14 @@ function consolidate(name){
   const _lw2=el('div','colv2');_lw2.appendChild(byTitle('your github'));_lw2.appendChild(byTitle('connector catalog'));left=_lw2;
   right=detailCard('Policy & approvals',[byTitle('connector policy'),expander('Connector flow',flow),
    el('div','',`<div class="sys-kv"><i class="warn"></i><span>Outbound sends</span><b>Preview first</b></div><div class="sys-kv"><i></i><span>Exact payload</span><b>Shown before sending</b></div><div class="sys-kv"><i></i><span>Unconnected</span><b>Blocked, never faked</b></div>`)]);
+ }else if(name==='settings'&&DATA.role!=='owner'){
+  left=byTitle('your preferences');
+  const _hack=byTitle('hackathon follow-up');
+  right=detailCard('Security & privacy',[byTitle('built-in security'),byTitle('session'),
+   ...(_hack?[expander('Hackathon follow-up',_hack)]:[])]);
  }else if(name==='settings'){
   const hack=byTitle('hackathon follow-up');
-  const guard=byTitle('guardrails');
+  const guard=byTitle('admin guardrails');
   if(guard&&!guard.querySelector('.brain-status')){
    const bs=el('div','brain-status','<div class="kv"><span>Brain</span><b>checking…</b></div>');
    guard.appendChild(bs);
@@ -3180,7 +3382,7 @@ function consolidate(name){
     const _sp=DATA.spend||{};bs.innerHTML=`<div class="sys-kv"><i class="on"></i><span>Brain</span><b>${b.configured?'Free tier':'Not connected'}</b></div><div class="sys-kv"><i></i><span>Model/builder spent / cap</span><b>${fmtUsd(_sp.model_usd)} / $${esc(b.spend_cap_usd)}${b.free_only?' · free only':''}</b></div><div class="sys-kv"><i></i><span>Sandbox metered spent</span><b>${fmtUsd(_sp.sandbox_usd)}</b></div><div class="sys-kv"><i></i><span>Fly usage this month</span><b>unavailable in-Sprite · Fly dashboard</b></div><div class="sys-kv"><i></i><span>Build budget</span><b>${fmtUsd(DATA.build_budget_usd)} · approval first</b></div>`;
    }).catch(()=>{bs.innerHTML='<div class="kv"><span>Brain</span><b>status unavailable</b></div>'});
   }
-  const _lw3=el('div','colv2');_lw3.appendChild(byTitle('guardrails'));_lw3.appendChild(flyCard());left=_lw3;
+  const _lw3=el('div','colv2');_lw3.appendChild(byTitle('admin guardrails'));_lw3.appendChild(flyCard());left=_lw3;
   right=detailCard('Session & privacy',[byTitle('session'),expander('Hackathon follow-up',hack),
    el('div','',`<div class="sys-kv"><i class="warn"></i><span>Keyless brain</span><b>Questions leave Sprite</b></div>`)]);
  }
@@ -3501,6 +3703,234 @@ body:not(.sweater-on) footer{animation:mo-rise-sm 1s .2s var(--mo-ease) both}
  document.querySelectorAll('.strip .cell b,.head-stats b').forEach(function(el){
   new MutationObserver(function(){el.classList.remove('mo-tick');void el.offsetWidth;
    el.classList.add('mo-tick')}).observe(el,{childList:true,characterData:true,subtree:true});});
+})();
+</script>
+
+<style id="custom-dropdowns-css">
+/* Custom dropdowns: every native select is enhanced in place. The select
+   stays in the DOM (hidden) only as the value/change-event source for the
+   existing handlers; the browser's own picker is never shown. */
+.so-select{position:relative;display:inline-flex;max-width:100%;vertical-align:middle}
+.so-select>select{position:absolute!important;inset:0!important;width:1px!important;height:1px!important;min-width:0!important;min-height:0!important;margin:0!important;padding:0!important;border:0!important;opacity:0!important;pointer-events:none!important}
+.so-select-btn{width:100%;min-width:0;min-height:42px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 14px;border:1px solid #dfe4ee;border-radius:999px;background:#fff;color:var(--ink);font:inherit;text-align:left;cursor:pointer;transition:border-color .2s,box-shadow .2s,background .2s}
+.so-select-btn:hover{border-color:#c8d2e4;background:#f8faff}
+.so-select-btn:focus-visible{outline:2px solid #2f7af5;outline-offset:2px}
+.so-select-btn:disabled{opacity:.55;cursor:not-allowed}
+.so-select-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.so-select-chev{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;opacity:.65;transition:transform .18s ease}
+.so-select.open .so-select-chev{transform:rotate(180deg)}
+.so-select-plain .so-select-btn{min-height:36px;padding:6px 4px;border-color:transparent;background:transparent}
+.so-select-plain .so-select-btn:hover{background:#f2f6ff}
+.sbx-controls .so-select-btn{background:var(--surface,#fff);border-color:var(--line,#ddd)}
+.fly-form .so-select,.fly-card .so-select{width:100%}
+.fly-form .so-select-btn,.fly-card .so-select-btn{width:100%;padding:12px 14px;border:0;border-radius:16px;background:var(--panel);box-shadow:var(--inset-sm)}
+.fly-card .actions .so-select{width:auto;min-width:150px}
+.search .so-select{min-width:0}
+.kv b .so-select{max-width:100%}
+.so-select-menu{position:fixed;z-index:10000;overflow:auto;padding:6px;background:#fff;border:1px solid #e3e7f2;border-radius:18px;box-shadow:0 18px 44px rgba(11,16,38,.16);scrollbar-width:thin;scrollbar-color:rgba(60,68,82,.38) transparent;animation:so-select-in .16s cubic-bezier(.22,1,.36,1) both}
+.so-select-menu::-webkit-scrollbar{width:4px}
+.so-select-menu::-webkit-scrollbar-track{background:transparent}
+.so-select-menu::-webkit-scrollbar-thumb{background:rgba(60,68,82,.38);border-radius:999px}
+@keyframes so-select-in{from{opacity:0;transform:translateY(-4px) scale(.99)}to{opacity:1;transform:none}}
+.so-select-option{width:100%;display:flex;align-items:center;gap:10px;padding:10px 12px;border:0;border-radius:12px;background:transparent;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.so-select-option:hover,.so-select-option:focus-visible{background:#eef3fe;outline:none}
+.so-select-option[aria-selected="true"]{background:#e8f0fe;font-weight:600}
+.so-select-option:disabled{opacity:.45;cursor:not-allowed}
+.so-select-option-text{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.so-select-check{width:16px;flex:none;color:#2f7af5;font-weight:700;text-align:center}
+body.sweater-on .so-select-btn{background:#f6ead2;border-color:#d8c49a}
+body.sweater-on .so-select-plain .so-select-btn{background:transparent;border-color:transparent}
+body.sweater-on .so-select-menu{background:#fffaf0;border-color:#d8c49a}
+body.sweater-on .so-select-option:hover,body.sweater-on .so-select-option:focus-visible,body.sweater-on .so-select-option[aria-selected="true"]{background:#f3e3bd}
+@media(max-width:900px){.fly-card .actions .so-select{width:100%;min-width:0}}
+@media(max-width:720px){.so-select-btn{min-height:44px;font-size:16px}.so-select-plain .so-select-btn{min-height:40px}}
+@media(prefers-reduced-motion:reduce){.so-select-menu{animation:none}.so-select-chev{transition:none}}
+</style>
+<script id="custom-dropdowns-js">
+(function(){
+'use strict';
+var openState=null,uid=0;
+function selectedOption(sel){return sel.options[sel.selectedIndex]||null}
+function optionLabel(opt){return opt?String(opt.textContent||'').trim():''}
+function sync(sel){
+ var wrap=sel._soWrap,btn=sel._soBtn,label=sel._soLabel;
+ if(!wrap||!btn||!label)return;
+ var opt=selectedOption(sel);
+ label.textContent=optionLabel(opt)||'Select';
+ btn.title=label.textContent;
+ btn.disabled=!!sel.disabled;
+ btn.setAttribute('aria-expanded',openState&&openState.sel===sel?'true':'false');
+ wrap.classList.toggle('open',!!(openState&&openState.sel===sel));
+}
+function closeMenu(refocus){
+ if(!openState)return;
+ var state=openState;openState=null;
+ if(state.menu)state.menu.remove();
+ document.removeEventListener('pointerdown',state.onOutside,true);
+ document.removeEventListener('keydown',state.onKey,true);
+ window.removeEventListener('resize',state.onMove);
+ window.removeEventListener('scroll',state.onMove,true);
+ sync(state.sel);
+ if(refocus&&state.btn)state.btn.focus({preventScroll:true});
+}
+function choose(sel,index){
+ var opt=sel.options[index];
+ if(!opt||opt.disabled)return;
+ var changed=sel.selectedIndex!==index;
+ sel.selectedIndex=index;
+ sync(sel);closeMenu(true);
+ if(changed){
+  sel.dispatchEvent(new Event('input',{bubbles:true}));
+  sel.dispatchEvent(new Event('change',{bubbles:true}));
+ }
+}
+function focusOption(state,index){
+ var buttons=state.menu.querySelectorAll('.so-select-option:not(:disabled)');
+ if(!buttons.length)return;
+ index=Math.max(0,Math.min(index,buttons.length-1));
+ buttons[index].focus({preventScroll:true});
+ buttons[index].scrollIntoView({block:'nearest'});
+}
+function openMenu(sel,focusMode){
+ if(sel.disabled)return;
+ if(openState&&openState.sel===sel){closeMenu(true);return}
+ closeMenu(false);
+ var btn=sel._soBtn;
+ var menu=document.createElement('div');
+ menu.className='so-select-menu';
+ menu.id='so-select-menu-'+(++uid);
+ menu.setAttribute('role','listbox');
+ menu.setAttribute('aria-label',btn.getAttribute('aria-label')||'Choose an option');
+ Array.prototype.forEach.call(sel.options,function(opt,index){
+  var item=document.createElement('button');
+  item.type='button';item.className='so-select-option';
+  item.setAttribute('role','option');
+  item.setAttribute('aria-selected',index===sel.selectedIndex?'true':'false');
+  item.dataset.index=String(index);item.disabled=!!opt.disabled;
+  item.title=optionLabel(opt);
+  var check=document.createElement('span');check.className='so-select-check';
+  check.setAttribute('aria-hidden','true');
+  check.textContent=index===sel.selectedIndex?'✓':'';
+  var text=document.createElement('span');text.className='so-select-option-text';
+  text.textContent=optionLabel(opt);
+  item.append(check,text);
+  item.addEventListener('click',function(){choose(sel,index)});
+  menu.appendChild(item);
+ });
+ document.body.appendChild(menu);
+ var rect=btn.getBoundingClientRect();
+ var width=Math.max(rect.width,180);
+ width=Math.min(width,window.innerWidth-24,420);
+ menu.style.width=width+'px';
+ menu.style.left=Math.max(12,Math.min(rect.left,window.innerWidth-width-12))+'px';
+ var below=window.innerHeight-rect.bottom-12;
+ var above=rect.top-12;
+ var maxHeight=Math.min(320,Math.max(120,Math.max(below,above)));
+ menu.style.maxHeight=maxHeight+'px';
+ var menuHeight=Math.min(menu.scrollHeight,maxHeight);
+ if(below>=menuHeight||below>=above)menu.style.top=(rect.bottom+6)+'px';
+ else menu.style.top=Math.max(12,rect.top-menuHeight-6)+'px';
+ var state={sel:sel,btn:btn,menu:menu};
+ state.onOutside=function(e){
+  if(!menu.contains(e.target)&&!btn.contains(e.target))closeMenu(false);
+ };
+ state.onMove=function(){closeMenu(false)};
+ state.onKey=function(e){
+  var items=Array.prototype.slice.call(menu.querySelectorAll('.so-select-option:not(:disabled)'));
+  var current=items.indexOf(document.activeElement);
+  if(e.key==='Escape'){e.preventDefault();closeMenu(true)}
+  else if(e.key==='ArrowDown'){e.preventDefault();focusOption(state,current<0?0:current+1)}
+  else if(e.key==='ArrowUp'){e.preventDefault();focusOption(state,current<0?items.length-1:current-1)}
+  else if(e.key==='Home'){e.preventDefault();focusOption(state,0)}
+  else if(e.key==='End'){e.preventDefault();focusOption(state,items.length-1)}
+  else if(e.key==='Tab'){closeMenu(false)}
+  else if(e.key.length===1&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
+   var needle=e.key.toLowerCase();
+   var start=current<0?0:current+1;
+   for(var n=0;n<items.length;n++){
+    var i=(start+n)%items.length;
+    if(items[i].textContent.trim().toLowerCase().indexOf(needle)===0){focusOption(state,i);break}
+   }
+  }
+ };
+ openState=state;
+ document.addEventListener('pointerdown',state.onOutside,true);
+ document.addEventListener('keydown',state.onKey,true);
+ window.addEventListener('resize',state.onMove);
+ window.addEventListener('scroll',state.onMove,true);
+ sync(sel);
+ var selected=menu.querySelector('[aria-selected="true"]:not(:disabled)');
+ var target=focusMode==='last'?menu.querySelector('.so-select-option:last-child:not(:disabled)')
+  :focusMode==='first'?menu.querySelector('.so-select-option:not(:disabled)'):(selected||menu.querySelector('.so-select-option:not(:disabled)'));
+ if(target){target.focus({preventScroll:true});target.scrollIntoView({block:'nearest'})}
+}
+function wrapValueSetter(sel,prop){
+ var proto=Object.getPrototypeOf(sel);
+ var desc=Object.getOwnPropertyDescriptor(proto,prop);
+ if(!desc||!desc.set||!desc.get)return;
+ try{
+  Object.defineProperty(sel,prop,{
+   configurable:true,enumerable:desc.enumerable,
+   get:function(){return desc.get.call(sel)},
+   set:function(value){desc.set.call(sel,value);sync(sel)}
+  });
+ }catch(e){}
+}
+function enhance(sel){
+ if(!sel||sel.dataset.soEnhanced)return;
+ sel.dataset.soEnhanced='1';
+ var parent=sel.parentNode;
+ if(!parent)return;
+ var wrap=document.createElement('span');
+ wrap.className='so-select';
+ if(sel.id)wrap.dataset.soFor=sel.id;
+ if(/background\s*:\s*(none|transparent)/i.test(sel.getAttribute('style')||'')||sel.closest('.search,.kv'))wrap.classList.add('so-select-plain');
+ if(sel.getAttribute('style'))wrap.setAttribute('style',sel.getAttribute('style'));
+ parent.insertBefore(wrap,sel);
+ wrap.appendChild(sel);
+ sel.removeAttribute('style');
+ sel.tabIndex=-1;
+ sel.setAttribute('aria-hidden','true');
+ var btn=document.createElement('button');
+ btn.type='button';btn.className='so-select-btn';
+ btn.setAttribute('aria-haspopup','listbox');
+ btn.setAttribute('aria-expanded','false');
+ var aria=sel.getAttribute('aria-label');
+ if(!aria){
+  var lab=wrap.closest('label');
+  if(lab)aria=Array.prototype.filter.call(lab.childNodes,function(n){return n.nodeType===3}).map(function(n){return n.textContent.trim()}).filter(Boolean).join(' ');
+ }
+ btn.setAttribute('aria-label',aria||'Choose an option');
+ var label=document.createElement('span');label.className='so-select-label';
+ btn.innerHTML='<svg class="so-select-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+ btn.insertBefore(label,btn.firstChild);
+ wrap.appendChild(btn);
+ sel._soWrap=wrap;sel._soBtn=btn;sel._soLabel=label;
+ btn.addEventListener('click',function(e){e.preventDefault();e.stopPropagation();openMenu(sel)});
+ btn.addEventListener('keydown',function(e){
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'||e.key==='Enter'||e.key===' '){
+   e.preventDefault();openMenu(sel,e.key==='ArrowUp'?'last':'selected');
+  }
+ });
+ sel.addEventListener('click',function(e){e.preventDefault()});
+ sel.addEventListener('change',function(){sync(sel)});
+ wrapValueSetter(sel,'value');
+ wrapValueSetter(sel,'selectedIndex');
+ new MutationObserver(function(){sync(sel)}).observe(sel,{childList:true,subtree:true,attributes:true,attributeFilter:['disabled','selected','label']});
+ sync(sel);
+}
+function enhanceAll(root){
+ if(!root)return;
+ if(root.nodeType===1&&root.tagName==='SELECT')enhance(root);
+ if(root.querySelectorAll)root.querySelectorAll('select').forEach(enhance);
+}
+enhanceAll(document);
+new MutationObserver(function(records){
+ records.forEach(function(record){
+  record.addedNodes.forEach(function(node){enhanceAll(node)});
+ });
+}).observe(document.documentElement,{childList:true,subtree:true});
+window.SpriteOpsCustomDropdowns={enhanceAll:enhanceAll,close:function(){closeMenu(false)}};
 })();
 </script>
 
