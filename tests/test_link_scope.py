@@ -131,7 +131,7 @@ class LinkScope(unittest.TestCase):
             core.workspace_hackathon_rows("ws_a"), "alice/ap"))
 
     def test_bare_name_resolves_inside_own_workspace_only(self):
-        st = core.state()
+        st = core.state({"role":"owner"})
         repo, amb = core._resolve_repo(
             "report on app", "report on app", st, None,
             actor_role="member", workspace_repos=["bob/app"])

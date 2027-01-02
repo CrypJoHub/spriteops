@@ -92,9 +92,47 @@ class CodingHarnessTest(unittest.TestCase):
                 ch.brain_patch("task", "acme/app", "README.md", "ctx")
         self.assertIn("rate-limited", str(cm.exception))
 
+    def test_emit_result_not_truncated(self):
+        # log() truncates to 1000 chars; the result JSON must not go
+        # through it or the parent stores an empty diff.
+        import contextlib, io, json as _json
+        big = "+x" * 2000
+        with mock.patch.object(ch, "run_cmd", return_value=(0, big)):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                ch.emit_result("s", ["a.patch"])
+        line = buf.getvalue().strip()
+        self.assertTrue(line.startswith("SPRITEOPS_RESULT "))
+        self.assertEqual(_json.loads(line[17:])["diff"], big)
+
     def test_command_allowlist(self):
         with self.assertRaises(ValueError):
             ch.run_cmd(["rm", "-rf", "/"])
+
+    def test_parse_truncated_json_reply(self):
+        # Live failure 2027-01-02: 380-char Pollinations reply, JSON
+        # parse died at char 378 (closing brackets never arrived).
+        data = ch.parse_patch_text(
+            '{"summary":"add comment","files":[{"path":"index.html",'
+            '"content":"<!-- hi -->\\n<html></html>"')
+        self.assertEqual(data["files"][0]["path"], "index.html")
+        self.assertIn("<!-- hi -->", data["files"][0]["content"])
+
+    def test_brain_parse_failure_retries_same_provider(self):
+        import io, json as _json
+        replies = [
+            {"choices": [{"message": {"content": "not a patch at all"}}]},
+            {"choices": [{"message": {"content":
+                "SUMMARY: add comment\nFILE: index.html\n<<<CONTENT\n"
+                "<!-- hi -->\n<html></html>\nCONTENT>>>\n"}}]},
+        ]
+        def fake_open(req, timeout=0):
+            return io.BytesIO(_json.dumps(replies.pop(0)).encode())
+        with mock.patch.object(ch.urllib.request, "urlopen", fake_open):
+            name, data = ch.brain_patch("task", "acme/app", "index.html",
+                                        "ctx")
+        self.assertEqual(name, "pollinations")
+        self.assertEqual(data["files"][0]["path"], "index.html")
 
 
 if __name__ == "__main__":

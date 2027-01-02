@@ -55,7 +55,7 @@ class CoreRobustness(unittest.TestCase):
         made = core._create_dispatches(flow, 1, "octo/hello", "digest", ["post"])
         self.assertLess(time.time() - t, 4)  # was 5s lock timeout per dispatch
         self.assertEqual(len(made), 2)
-        events = [e for e in core.state()["events"] if e["kind"] == "dispatch"]
+        events = [e for e in core.state({"role":"owner"})["events"] if e["kind"] == "dispatch"]
         self.assertTrue(any(f"#{made[0]}" in e["detail"] for e in events))
 
     def test_scaffold_cannot_escape_build_dir(self):
